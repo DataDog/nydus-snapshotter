@@ -926,6 +926,12 @@ func allocateNBDDevice(r *racache.Rafs) error {
 	if err != nil {
 		return err
 	}
+	// The device may still carry kernel-side configuration from a previous
+	// daemon that died without disconnecting, which would fail the new
+	// daemon's NBD setup with EINVAL. Clear it before handing the device out.
+	if err := nbd.Reset(device); err != nil {
+		log.L.WithError(err).Warnf("failed to reset NBD device %s before use", device)
+	}
 	r.NBDDevice = device
 	return nil
 }
