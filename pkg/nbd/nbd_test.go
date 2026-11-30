@@ -66,3 +66,18 @@ func TestAllocate(t *testing.T) {
 		})
 	}
 }
+
+func TestIsConfigured(t *testing.T) {
+	fakeSys(t, []string{"nbd0", "nbd1"}, []string{"nbd0"})
+	assert.True(t, IsConfigured("/dev/nbd0"), "device with pid file is configured")
+	assert.False(t, IsConfigured("/dev/nbd1"), "device without pid file is not configured")
+	assert.False(t, IsConfigured("/dev/nbd99"), "unknown device is not configured")
+}
+
+// The ioctl values are _IO(0xab, nr) from include/uapi/linux/nbd.h. A wrong
+// nr silently targets a different ioctl — the kernel matches the full
+// encoded value — so pin them explicitly.
+func TestIoctlValues(t *testing.T) {
+	assert.Equal(t, uintptr(0xab08), nbdDisconnect, "NBD_DISCONNECT is _IO(0xab, 8)")
+	assert.Equal(t, uintptr(0xab04), nbdClearSock, "NBD_CLEAR_SOCK is _IO(0xab, 4)")
+}

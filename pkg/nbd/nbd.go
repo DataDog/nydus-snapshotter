@@ -15,11 +15,64 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
+	"github.com/containerd/log"
 	"github.com/pkg/errors"
+	"golang.org/x/sys/unix"
 )
 
 var sysBlockDir = "/sys/block"
+
+// NBD ioctls from include/uapi/linux/nbd.h, encoded as _IO(0xab, nr):
+// (0xab << 8) | nr. The kernel's switch matches the full encoded value.
+const (
+	nbdDisconnect = 0xab08 // NBD_DISCONNECT: ask a configured device to disconnect
+	nbdClearSock  = 0xab04 // NBD_CLEAR_SOCK: drop sockets and clear the device configuration
+)
+
+// benignErrno reports ioctl errors that mean "nothing to reset" or "nothing
+// attached": EINVAL and ENOTTY from the kernel on an unconfigured device,
+// ENODEV on a device without sockets, EBUSY when a server is already
+// attached (a live daemon).
+func benignErrno(errno syscall.Errno) bool {
+	return errno == syscall.EINVAL || errno == syscall.ENOTTY ||
+		errno == syscall.ENODEV || errno == syscall.EBUSY
+}
+
+// IsConfigured reports whether the kernel has the device configured by a
+// daemon session, revealed by the pid file the kernel creates on connect and
+// removes on disconnect.
+func IsConfigured(device string) bool {
+	_, err := os.Stat(filepath.Join(sysBlockDir, filepath.Base(device), "pid"))
+	return err == nil
+}
+
+// Reset clears any kernel-side configuration left on the device by a previous
+// daemon. A daemon that dies without completing its disconnect handshake can
+// leave the device half-configured, and the next daemon started on it may
+// fail its NBD setup with EINVAL.
+func Reset(device string) error {
+	if IsConfigured(device) {
+		// Attached or awaiting takeover: leave the kernel alone.
+		return nil
+	}
+
+	f, err := os.OpenFile(device, os.O_RDWR, 0)
+	if err != nil {
+		return errors.Wrapf(err, "open %s", device)
+	}
+	defer f.Close()
+
+	// NBD_CLEAR_SOCK is allowed on every device state, including
+	// netlink-bound ones (the kernel only lets DISCONNECT and CLEAR_SOCK
+	// through on those), and it is the one ioctl that drops any residual
+	// socket configuration.
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), nbdClearSock, 0); errno != 0 && !benignErrno(errno) {
+		log.L.Warnf("nbd ioctl %#x on %s failed: %v", nbdClearSock, device, errno)
+	}
+	return nil
+}
 
 // Allocate returns the lowest NBD device neither in inUse nor configured in the kernel.
 func Allocate(inUse map[string]bool) (string, error) {
@@ -35,7 +88,7 @@ func Allocate(inUse map[string]bool) (string, error) {
 	for _, p := range paths {
 		device := "/dev/" + filepath.Base(p)
 		// The kernel keeps the pid of a configured device until it is disconnected.
-		if _, err := os.Stat(filepath.Join(p, "pid")); inUse[device] || err == nil {
+		if inUse[device] || IsConfigured(device) {
 			continue
 		}
 		return device, nil
