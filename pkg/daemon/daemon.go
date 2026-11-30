@@ -29,6 +29,7 @@ import (
 	"github.com/containerd/nydus-snapshotter/pkg/daemon/types"
 	"github.com/containerd/nydus-snapshotter/pkg/errdefs"
 	"github.com/containerd/nydus-snapshotter/pkg/metrics/collector"
+	"github.com/containerd/nydus-snapshotter/pkg/nbd"
 	"github.com/containerd/nydus-snapshotter/pkg/rafs"
 	"github.com/containerd/nydus-snapshotter/pkg/supervisor"
 	"github.com/containerd/nydus-snapshotter/pkg/utils/erofs"
@@ -712,6 +713,20 @@ func (d *Daemon) ClearVestige() {
 		log.L.Infof("Unmounting %s when clear vestige", d.HostMountpoint())
 		if err := mounter.Umount(d.HostMountpoint()); err != nil {
 			log.L.Warnf("Can't umount %s, %v", d.States.Mountpoint, err)
+		}
+	}
+
+	// A daemon of the nbd driver that died without disconnecting leaves its
+	// NBD devices half-configured in the kernel; a new daemon reusing them
+	// fails its NBD setup with EINVAL. Reset them before restart reuses them.
+	if d.States.FsDriver == config.FsDriverNbd {
+		for _, i := range d.RafsCache.List() {
+			if i.NBDDevice == "" {
+				continue
+			}
+			if err := nbd.Reset(i.NBDDevice); err != nil {
+				log.L.WithError(err).Warnf("failed to reset NBD device %s of daemon %s", i.NBDDevice, d.ID())
+			}
 		}
 	}
 
