@@ -119,3 +119,27 @@ func TestUmountRafsInstanceKeepsImageBlobs(t *testing.T) {
 	require.Equal(t, map[string][]string{"24": {"a", "b"}}, got)
 	require.Nil(t, racache.RafsGlobalCache.Get(instance.SnapshotID))
 }
+
+func TestLockCacheGCBlocksInstanceRegistration(t *testing.T) {
+	fs := &Filesystem{}
+	d := &daemon.Daemon{RafsCache: racache.NewRafsCache()}
+	instance := &racache.Rafs{SnapshotID: "snap-1"}
+
+	unlock := fs.LockCacheGC()
+	registered := make(chan struct{})
+	go func() {
+		fs.addRafsInstance(d, instance)
+		close(registered)
+	}()
+
+	select {
+	case <-registered:
+		t.Fatal("instance registered while cache GC holds the lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	require.Nil(t, d.RafsCache.Get(instance.SnapshotID))
+
+	unlock()
+	<-registered
+	require.NotNil(t, d.RafsCache.Get(instance.SnapshotID))
+}

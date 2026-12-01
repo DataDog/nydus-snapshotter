@@ -59,6 +59,7 @@ type Filesystem struct {
 	nydusdBinaryPath    string
 	rootMountpoint      string
 	snapshotMutexMap    sync.Map
+	cacheGCMu           sync.RWMutex
 }
 
 // NewFileSystem initialize Filesystem instance
@@ -402,6 +403,19 @@ func saveImageBlobs(fsManager *manager.Manager, instance *racache.Rafs) error {
 	return nil
 }
 
+func (fs *Filesystem) addRafsInstance(d *daemon.Daemon, instance *racache.Rafs) {
+	fs.cacheGCMu.RLock()
+	defer fs.cacheGCMu.RUnlock()
+	d.AddRafsInstance(instance)
+}
+
+// LockCacheGC blocks RAFS instance registration until the returned function is called. Hold it from
+// the cache GC usage snapshot until the unused blobs are deleted.
+func (fs *Filesystem) LockCacheGC() func() {
+	fs.cacheGCMu.Lock()
+	return fs.cacheGCMu.Unlock
+}
+
 // Mount will be called when containerd snapshotter prepare remote snapshotter
 // this method will fork nydus daemon and manage it in the internal store, and indexed by snapshotID
 // It must set up all necessary resources during Mount procedure and revoke any step if necessary.
@@ -570,7 +584,7 @@ func (fs *Filesystem) Mount(ctx context.Context, snapshotID string, labels map[s
 			}
 		}
 
-		d.AddRafsInstance(rafs)
+		fs.addRafsInstance(d, rafs)
 
 		// if publicKey is not empty we should verify bootstrap file of image
 		err = fs.verifier.Verify(labels, bootstrap)

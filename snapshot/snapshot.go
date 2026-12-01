@@ -346,6 +346,10 @@ func (o *snapshotter) Cleanup(ctx context.Context) error {
 		}
 	}
 
+	o.reconcileUnknownCacheUsage()
+	unlock := o.fs.LockCacheGC()
+	defer unlock()
+
 	cleanup, err = o.getUnusedCacheBlobs(ctx)
 	if err != nil {
 		return err
@@ -1471,8 +1475,6 @@ func (o *snapshotter) reconcileUnknownCacheUsage() {
 }
 
 func (o *snapshotter) getUnusedCacheBlobs(ctx context.Context) ([]string, error) {
-	o.reconcileUnknownCacheUsage()
-
 	// Get a write transaction to ensure no other write transaction can be entered
 	// while the cleanup is scanning.
 	ctx, t, err := o.ms.TransactionContext(ctx, true)
