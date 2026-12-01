@@ -55,6 +55,7 @@ type snapshotter struct {
 	root                    string
 	nydusdPath              string
 	ms                      *storage.MetaStore // Storing snapshots' state, parentage and other metadata
+	db                      *store.Database
 	fs                      *filesystem.Filesystem
 	cgroupManager           *cgroup.Manager
 	enableNydusOverlayFS    bool
@@ -302,6 +303,7 @@ func NewSnapshotter(ctx context.Context, cfg *config.SnapshotterConfig) (snapsho
 		root:                    cfg.Root,
 		nydusdPath:              cfg.DaemonConfig.NydusdPath,
 		ms:                      ms,
+		db:                      db,
 		syncRemove:              syncRemove,
 		fs:                      nydusFs,
 		cgroupManager:           cgroupMgr,
@@ -1396,6 +1398,10 @@ func (o *snapshotter) cleanupSnapshotDirectory(ctx context.Context, dir string) 
 		}
 	}
 
+	if err := o.db.DeleteImageBlobs(ctx, snapshotID); err != nil {
+		return errors.Wrapf(err, "delete image blobs of snapshot %s", snapshotID)
+	}
+
 	if err := os.RemoveAll(dir); err != nil {
 		return errors.Wrapf(err, "remove directory %q", dir)
 	}
@@ -1423,11 +1429,8 @@ func collectUsedCacheBlobIDs(instances []*rafs.Rafs) (map[string]bool, bool) {
 			complete = false
 			continue
 		}
-		for _, filePath := range instance.UnderlyingFiles {
-			filename := filepath.Base(filePath)
-			if blobID := cache.ExtractBlobIDFromFilename(filename); blobID != "" {
-				usedBlobIDs[blobID] = true
-			}
+		for _, blobID := range cache.BlobIDsFromFiles(instance.UnderlyingFiles) {
+			usedBlobIDs[blobID] = true
 		}
 	}
 	return usedBlobIDs, complete
@@ -1472,7 +1475,7 @@ func (o *snapshotter) getUnusedCacheBlobs(ctx context.Context) ([]string, error)
 
 	// Get a write transaction to ensure no other write transaction can be entered
 	// while the cleanup is scanning.
-	_, t, err := o.ms.TransactionContext(ctx, true)
+	ctx, t, err := o.ms.TransactionContext(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1505,6 +1508,10 @@ func (o *snapshotter) getUnusedCacheBlobs(ctx context.Context) ([]string, error)
 		// instead of guessing and let a later round retry.
 		log.L.Info("[getUnusedCacheBlobs] usage of some RAFS instances is still unknown after reconciliation, skipping cache GC this round")
 		return nil, nil
+	}
+
+	if err := o.addImageBlobs(ctx, usedBlobIDs); err != nil {
+		return nil, err
 	}
 
 	log.L.Debugf("[getUnusedCacheBlobs] found %d used blob IDs", len(usedBlobIDs))
@@ -1548,6 +1555,35 @@ func (o *snapshotter) getUnusedCacheBlobs(ctx context.Context) ([]string, error)
 	}
 
 	return unusedBlobIDs, nil
+}
+
+func (o *snapshotter) addImageBlobs(ctx context.Context, used map[string]bool) error {
+	// ctx must carry the metastore transaction.
+	ids, err := storage.IDMap(ctx)
+	if err != nil {
+		return errors.Wrap(err, "get snapshot IDs")
+	}
+
+	var stale []string
+	if err := o.db.WalkImageBlobs(ctx, func(snapshotID string, blobIDs []string) error {
+		if _, ok := ids[snapshotID]; !ok {
+			stale = append(stale, snapshotID)
+			return nil
+		}
+		for _, blobID := range blobIDs {
+			used[blobID] = true
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "walk image blobs")
+	}
+
+	for _, snapshotID := range stale {
+		if err := o.db.DeleteImageBlobs(ctx, snapshotID); err != nil {
+			return errors.Wrapf(err, "delete stale image blobs of snapshot %s", snapshotID)
+		}
+	}
+	return nil
 }
 
 func (o *snapshotter) snapshotRoot() string {

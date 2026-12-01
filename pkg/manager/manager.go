@@ -174,6 +174,10 @@ func (m *Manager) RemoveRafsInstance(snapshotID string) error {
 	return m.store.DeleteRafsInstance(snapshotID)
 }
 
+func (m *Manager) SaveImageBlobs(snapshotID string, blobIDs []string) error {
+	return m.store.SaveImageBlobs(snapshotID, blobIDs)
+}
+
 func (m *Manager) recoverRafsInstances(ctx context.Context,
 	recoveringDaemons *map[string]*daemon.Daemon, liveDaemons *map[string]*daemon.Daemon) error {
 	if err := m.store.WalkRafsInstances(ctx, func(r *rafs.Rafs) error {

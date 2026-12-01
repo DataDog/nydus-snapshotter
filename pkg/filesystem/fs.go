@@ -388,6 +388,17 @@ func (fs *Filesystem) persistUnderlyingFiles(instance *racache.Rafs) error {
 	if err := fsManager.UpdateRafsInstance(instance); err != nil && !errdefs.IsNotFound(err) {
 		return errors.Wrap(err, "failed to update rafs instance")
 	}
+	return saveImageBlobs(fsManager, instance)
+}
+
+func saveImageBlobs(fsManager *manager.Manager, instance *racache.Rafs) error {
+	blobIDs := cache.BlobIDsFromFiles(instance.UnderlyingFiles)
+	if len(blobIDs) == 0 {
+		return nil
+	}
+	if err := fsManager.SaveImageBlobs(instance.GetSourceSnapshotID(), blobIDs); err != nil {
+		return errors.Wrapf(err, "save image blobs of rafs instance %s", instance.SnapshotID)
+	}
 	return nil
 }
 
@@ -753,6 +764,10 @@ func (fs *Filesystem) umountRafsInstance(rafs *racache.Rafs) error {
 		fsManager, err := fs.getManager(rafs.GetFsDriver())
 		if err != nil {
 			return errors.Wrapf(err, "get manager for filesystem instance %s", rafs.DaemonID)
+		}
+
+		if err := saveImageBlobs(fsManager, rafs); err != nil {
+			log.L.WithError(err).Warn("image blobs may be removed by cache GC while the image is still present")
 		}
 
 		daemon, daemonErr := fs.getDaemonByRafs(rafs)

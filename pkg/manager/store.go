@@ -29,6 +29,8 @@ type Store interface {
 	DeleteRafsInstance(snapshotID string) error
 	WalkRafsInstances(ctx context.Context, cb func(*rafs.Rafs) error) error
 
+	SaveImageBlobs(snapshotID string, blobIDs []string) error
+
 	NextInstanceSeq() (uint64, error)
 }
 

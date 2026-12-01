@@ -308,6 +308,30 @@ func listRafsInstances(t *testing.T, db *Database) map[string]rafs.Rafs {
 	return instances
 }
 
+func TestImageBlobs(t *testing.T) {
+	db, err := NewDatabase(t.TempDir())
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	walk := func() map[string][]string {
+		got := map[string][]string{}
+		require.NoError(t, db.WalkImageBlobs(ctx, func(snapshotID string, blobIDs []string) error {
+			got[snapshotID] = blobIDs
+			return nil
+		}))
+		return got
+	}
+
+	require.NoError(t, db.SaveImageBlobs(ctx, "1", []string{"a", "b"}))
+	require.NoError(t, db.SaveImageBlobs(ctx, "2", []string{"c"}))
+	require.NoError(t, db.SaveImageBlobs(ctx, "1", []string{"a", "d"}))
+	assert.Equal(t, map[string][]string{"1": {"a", "d"}, "2": {"c"}}, walk())
+
+	require.NoError(t, db.DeleteImageBlobs(ctx, "1"))
+	require.NoError(t, db.DeleteImageBlobs(ctx, "missing"))
+	assert.Equal(t, map[string][]string{"2": {"c"}}, walk())
+}
+
 func TestUpdateRafsInstanceRequiresRecord(t *testing.T) {
 	db, err := NewDatabase(t.TempDir())
 	require.NoError(t, err)
