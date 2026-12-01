@@ -1456,8 +1456,8 @@ func (o *snapshotter) reconcileUnknownCacheUsage() {
 				if live == nil {
 					continue
 				}
-				if err := o.fs.RefreshUnderlyingFiles(live); err != nil {
-					log.L.WithError(err).Debugf("[getUnusedCacheBlobs] cannot refresh underlying files of rafs instance %s", snapshotID)
+				if err := o.fs.ReconcileUnderlyingFiles(live); err != nil {
+					log.L.WithError(err).Debugf("[getUnusedCacheBlobs] cannot reconcile underlying files of rafs instance %s", snapshotID)
 				}
 			}
 		}

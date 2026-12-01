@@ -287,10 +287,14 @@ func (db *Database) AddRafsInstance(_ context.Context, instance *rafs.Rafs) erro
 	})
 }
 
+// UpdateRafsInstance returns ErrNotFound if the instance has no record.
 func (db *Database) UpdateRafsInstance(_ context.Context, instance *rafs.Rafs) error {
 	return db.db.Update(func(tx *bolt.Tx) error {
 		bucket := getInstancesBucket(tx)
 
+		if bucket.Get([]byte(instance.SnapshotID)) == nil {
+			return errdefs.ErrNotFound
+		}
 		return updateObject(bucket, instance.SnapshotID, instance)
 	})
 }

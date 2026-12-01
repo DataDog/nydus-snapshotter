@@ -310,13 +310,8 @@ func (fs *Filesystem) WaitUntilReady(snapshotID string, labels map[string]string
 			return nil
 		}
 
-		fsManager, err := fs.getManager(rafs.GetFsDriver())
-		if err != nil {
-			return errors.Wrap(err, "failed to get manager")
-		}
-		err = fsManager.UpdateRafsInstance(rafs)
-		if err != nil {
-			return errors.Wrap(err, "failed to update rafs instance")
+		if err := fs.persistUnderlyingFiles(rafs); err != nil {
+			return err
 		}
 		log.L.Debugf("Nydus remote snapshot %s is ready", snapshotID)
 	}
@@ -372,6 +367,27 @@ func (fs *Filesystem) RefreshUnderlyingFiles(instance *racache.Rafs) error {
 	// so the update must exclude both.
 	instance.UpdateUnderlyingFiles(cacheMetrics.UnderlyingFiles, &d.RafsCache)
 
+	return nil
+}
+
+// ReconcileUnderlyingFiles refreshes and persists instance.UnderlyingFiles. It never creates a
+// missing instance record.
+func (fs *Filesystem) ReconcileUnderlyingFiles(instance *racache.Rafs) error {
+	if err := fs.RefreshUnderlyingFiles(instance); err != nil {
+		return err
+	}
+	return fs.persistUnderlyingFiles(instance)
+}
+
+func (fs *Filesystem) persistUnderlyingFiles(instance *racache.Rafs) error {
+	fsManager, err := fs.getManager(instance.GetFsDriver())
+	if err != nil {
+		return errors.Wrap(err, "failed to get manager")
+	}
+	// The record is missing while Mount runs and after unmount: recreating it would outlive the instance.
+	if err := fsManager.UpdateRafsInstance(instance); err != nil && !errdefs.IsNotFound(err) {
+		return errors.Wrap(err, "failed to update rafs instance")
+	}
 	return nil
 }
 
