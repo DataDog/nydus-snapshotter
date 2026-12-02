@@ -1318,7 +1318,7 @@ func (o *snapshotter) prepareDirectory(snapshotDir string, kind snapshots.Kind) 
 }
 
 func (o *snapshotter) getCleanupDirectories(ctx context.Context) ([]string, error) {
-	ids, err := storage.IDMap(ctx)
+	ids, err := snapshotIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1570,7 +1570,7 @@ func (o *snapshotter) getUnusedCacheBlobs(ctx context.Context) ([]string, error)
 
 func (o *snapshotter) addImageBlobs(ctx context.Context, used map[string]bool) error {
 	// ctx must carry the metastore transaction.
-	ids, err := storage.IDMap(ctx)
+	ids, err := snapshotIDs(ctx)
 	if err != nil {
 		return errors.Wrap(err, "get snapshot IDs")
 	}
@@ -1595,6 +1595,15 @@ func (o *snapshotter) addImageBlobs(ctx context.Context, used map[string]bool) e
 		}
 	}
 	return nil
+}
+
+func snapshotIDs(ctx context.Context) (map[string]string, error) {
+	ids, err := storage.IDMap(ctx)
+	// The metastore has no bucket before the first snapshot.
+	if errdefs.IsNotFound(err) {
+		return map[string]string{}, nil
+	}
+	return ids, err
 }
 
 func (o *snapshotter) snapshotRoot() string {
