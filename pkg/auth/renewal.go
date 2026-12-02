@@ -85,6 +85,17 @@ func EvictStaleCredentials(liveRefs map[string]struct{}) {
 	}
 }
 
+// ForgetCredential drops the cached credentials of ref, so that the next lookup asks the providers again.
+// Credentials that a kubelet credential provider cached per registry or globally are kept.
+func ForgetCredential(ref string) {
+	if renewalStore != nil {
+		renewalStore.Remove(ref)
+	}
+	if kubeletProvider != nil {
+		kubeletProvider.forget(ref)
+	}
+}
+
 // --- credentialEntry ---
 
 // credentialEntry holds a cached credential and the time it was last

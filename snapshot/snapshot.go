@@ -346,6 +346,7 @@ func (o *snapshotter) Cleanup(ctx context.Context) error {
 		}
 	}
 
+	o.releaseUnreferencedInstances(ctx, isPerPodInstance)
 	o.reconcileUnknownCacheUsage()
 	unlock := o.fs.LockCacheGC()
 	defer unlock()
@@ -670,15 +671,6 @@ func (o *snapshotter) Remove(ctx context.Context, key string) error {
 		return errors.Wrapf(err, "get snapshot %s", key)
 	}
 
-	var removeRafsSnapshotID string
-	if info.Kind == snapshots.KindActive || info.Kind == snapshots.KindView {
-		if idMapping, parseErr := label.ParseIDMapping(info.Labels); parseErr == nil && idMapping != nil {
-			if metaID, _, metaErr := o.findMetaLayer(ctx, key); metaErr == nil {
-				removeRafsSnapshotID = metaID
-			}
-		}
-	}
-
 	switch {
 	case label.IsNydusMetaLayer(info.Labels):
 		log.L.Infof("[Remove] nydus meta snapshot with key %s snapshot id %s", key, id)
@@ -716,14 +708,6 @@ func (o *snapshotter) Remove(ctx context.Context, key string) error {
 			}
 		}()
 	}
-
-	defer func() {
-		if err == nil && removeRafsSnapshotID != "" {
-			if umountErr := o.fs.UmountByLabels(ctx, removeRafsSnapshotID, info.Labels); umountErr != nil {
-				log.G(ctx).WithError(umountErr).WithField("snapshot_id", removeRafsSnapshotID).Warn("failed to remove per-pod lower RAFS instance")
-			}
-		}
-	}()
 
 	if err = t.Commit(); err != nil {
 		return err

@@ -726,16 +726,8 @@ func (fs *Filesystem) Umount(_ context.Context, snapshotID string) error {
 	return fs.umountRafsInstances(rafsList)
 }
 
-func (fs *Filesystem) UmountByLabels(_ context.Context, snapshotID string, labels map[string]string) error {
-	rafsKey, err := RafsInstanceID(snapshotID, labels)
-	if err != nil {
-		return errors.Wrapf(err, "parse id mapping for snapshot %s", snapshotID)
-	}
-	// No per-pod instance: the image instance is unmounted with the image.
-	if rafsKey == snapshotID {
-		return nil
-	}
-
+// UmountRafsInstance unmounts the RAFS instance rafsKey only, not the per-pod instances derived from it.
+func (fs *Filesystem) UmountRafsInstance(rafsKey string) error {
 	rafs := racache.RafsGlobalCache.Get(rafsKey)
 	if rafs == nil {
 		return nil
