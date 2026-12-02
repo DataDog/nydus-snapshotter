@@ -146,12 +146,20 @@ func ParseIDMapping(labels map[string]string) (*IDMapping, error) {
 	return idMapping, nil
 }
 
+const usernsInstanceSep = "-userns-"
+
 func RafsInstanceID(snapshotID string, idMapping *IDMapping) string {
 	if idMapping == nil {
 		return snapshotID
 	}
 
-	return fmt.Sprintf("%s-userns-%d", snapshotID, idMapping.External)
+	return fmt.Sprintf("%s%s%d", snapshotID, usernsInstanceSep, idMapping.External)
+}
+
+// SourceSnapshotID returns the snapshot ID that the RAFS instance ID was derived from by RafsInstanceID.
+func SourceSnapshotID(rafsInstanceID string) string {
+	snapshotID, _, _ := strings.Cut(rafsInstanceID, usernsInstanceSep)
+	return snapshotID
 }
 
 func RafsInstanceIDFromLabels(snapshotID string, labels map[string]string) (string, error) {

@@ -1391,6 +1391,15 @@ func (o *snapshotter) cleanupSnapshotDirectory(ctx context.Context, dir string) 
 	// For example: cleanupSnapshotDirectory /var/lib/containerd/io.containerd.snapshotter.v1.nydus/snapshots/34" dir=/var/lib/containerd/io.containerd.snapshotter.v1.nydus/snapshots/34
 
 	snapshotID := filepath.Base(dir)
+	unlock := o.fs.LockSnapshot(snapshotID)
+	defer unlock()
+	// The directory was listed as orphan before the lock: a pod may have mounted this per-pod
+	// instance again since then.
+	if instance := rafs.RafsGlobalCache.Get(snapshotID); instance != nil && instance.SourceSnapshotID != "" {
+		log.G(ctx).WithField("dir", dir).Info("skip cleanup of per-pod RAFS instance mounted again")
+		return nil
+	}
+
 	if err := o.fs.Umount(ctx, snapshotID); err != nil && !os.IsNotExist(err) {
 		log.G(ctx).WithError(err).WithField("dir", dir).Error("failed to unmount")
 		return errors.Wrapf(err, "unmount snapshot directory %q", dir)

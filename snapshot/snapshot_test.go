@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/containerd/containerd/v2/core/mount"
 	"github.com/containerd/containerd/v2/core/snapshots"
@@ -674,4 +675,43 @@ func imageBlobs(t *testing.T, db *store.Database) map[string][]string {
 		return nil
 	}))
 	return got
+}
+
+func TestCleanupSnapshotDirectoryKeepsPerPodInstanceMountedAgain(t *testing.T) {
+	originalInstances := rafs.RafsGlobalCache.List()
+	rafs.RafsGlobalCache.SetIntances(make(map[string]*rafs.Rafs))
+	t.Cleanup(func() {
+		rafs.RafsGlobalCache.SetIntances(originalInstances)
+	})
+
+	ctx := context.Background()
+	snapshotterRoot := t.TempDir()
+	db, err := store.NewDatabase(snapshotterRoot)
+	require.NoError(t, err)
+	s := &snapshotter{root: snapshotterRoot, db: db, fs: &filesystem.Filesystem{}}
+
+	idMappedID := label.RafsInstanceID("50", &label.IDMapping{External: 100000, Range: 65536})
+	dir := s.snapshotDir(idMappedID)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	unlockMount := s.fs.LockSnapshot("50")
+	cleaned := make(chan error)
+	go func() {
+		cleaned <- s.cleanupSnapshotDirectory(ctx, dir)
+	}()
+	select {
+	case err := <-cleaned:
+		t.Fatalf("cleanup ran during Mount: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	rafs.RafsGlobalCache.Add(&rafs.Rafs{SnapshotID: idMappedID, SourceSnapshotID: "50", SnapshotDir: dir})
+	unlockMount()
+
+	require.NoError(t, <-cleaned)
+	assert.DirExists(t, dir)
+	assert.NotNil(t, rafs.RafsGlobalCache.Get(idMappedID))
+
+	rafs.RafsGlobalCache.Remove(idMappedID)
+	require.NoError(t, s.cleanupSnapshotDirectory(ctx, dir))
+	assert.NoDirExists(t, dir)
 }

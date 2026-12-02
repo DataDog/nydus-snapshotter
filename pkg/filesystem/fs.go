@@ -647,6 +647,14 @@ func (fs *Filesystem) Mount(ctx context.Context, snapshotID string, labels map[s
 	return nil
 }
 
+// LockSnapshot excludes Mount for snapshotID, and for the per-pod RAFS instances derived from it,
+// until the returned function is called.
+func (fs *Filesystem) LockSnapshot(snapshotID string) func() {
+	mu := fs.getSnapshotMutex(label.SourceSnapshotID(snapshotID))
+	mu.Lock()
+	return mu.Unlock
+}
+
 func (fs *Filesystem) getSnapshotMutex(snapshotID string) *sync.Mutex {
 	mu, _ := fs.snapshotMutexMap.LoadOrStore(snapshotID, &sync.Mutex{})
 	return mu.(*sync.Mutex)

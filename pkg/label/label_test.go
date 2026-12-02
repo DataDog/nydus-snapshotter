@@ -207,6 +207,11 @@ func TestRafsInstanceID(t *testing.T) {
 	}))
 }
 
+func TestSourceSnapshotID(t *testing.T) {
+	assert.Equal(t, "snapshot-1", SourceSnapshotID("snapshot-1"))
+	assert.Equal(t, "snapshot-1", SourceSnapshotID(RafsInstanceID("snapshot-1", &IDMapping{External: 100000, Range: 65536})))
+}
+
 func TestRafsInstanceIDFromLabels(t *testing.T) {
 	id, err := RafsInstanceIDFromLabels("snapshot-1", map[string]string{
 		SnapshotUIDMapping: "0:100000:65536",
