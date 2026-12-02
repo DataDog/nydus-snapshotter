@@ -9,10 +9,12 @@ package config
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/containerd/nydus-snapshotter/internal/constant"
 	"github.com/containerd/nydus-snapshotter/internal/flags"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoadSnapshotterTOMLConfig(t *testing.T) {
@@ -282,4 +284,33 @@ func TestProcessConfigurations(t *testing.T) {
 	A.NoError(err)
 	err = ValidateConfig(&snapshotterConfig4)
 	A.Error(err)
+}
+
+func TestValidateConfigIdleTimeout(t *testing.T) {
+	valid := func() *SnapshotterConfig {
+		return &SnapshotterConfig{
+			Root:       "/var/lib/nydus",
+			DaemonMode: string(DaemonModeDedicated),
+			DaemonConfig: DaemonConfig{
+				FsDriver:       FsDriverFusedev,
+				RecoverPolicy:  RecoverPolicyRestart.String(),
+				FailoverPolicy: FailoverPolicyNone,
+				IdleTimeout:    5 * time.Minute,
+			},
+		}
+	}
+	require.NoError(t, ValidateConfig(valid()))
+
+	for name, mutate := range map[string]func(*SnapshotterConfig){
+		"negative":    func(c *SnapshotterConfig) { c.DaemonConfig.IdleTimeout = -time.Second },
+		"shared mode": func(c *SnapshotterConfig) { c.DaemonMode = string(DaemonModeShared) },
+		"fscache":     func(c *SnapshotterConfig) { c.DaemonConfig.FsDriver = FsDriverFscache },
+		"nbd":         func(c *SnapshotterConfig) { c.DaemonConfig.FsDriver = FsDriverNbd },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := valid()
+			mutate(c)
+			require.Error(t, ValidateConfig(c))
+		})
+	}
 }

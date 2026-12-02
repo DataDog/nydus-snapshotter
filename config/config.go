@@ -161,6 +161,9 @@ type DaemonConfig struct {
 	ThreadsNumber    int    `toml:"threads_number"`
 	LogRotationSize  int    `toml:"log_rotation_size"`
 	FailoverPolicy   string `toml:"failover_policy"`
+	// Stop the nydusd of an image this long after its last container or view is removed. 0 keeps it
+	// until the image is removed.
+	IdleTimeout time.Duration `toml:"idle_timeout"`
 }
 
 type LoggingConfig struct {
@@ -344,6 +347,15 @@ func ValidateConfig(c *SnapshotterConfig) error {
 		// The kernel keeps the device: a restarted daemon takes it over, no states to hand over.
 		if c.DaemonConfig.RecoverPolicy == RecoverPolicyFailover.String() {
 			return errors.New("nbd driver recovers daemons by restart, not failover")
+		}
+	}
+	if c.DaemonConfig.IdleTimeout < 0 {
+		return errors.Errorf("invalid nydusd idle timeout %s", c.DaemonConfig.IdleTimeout)
+	}
+	if c.DaemonConfig.IdleTimeout > 0 {
+		if mode, err := parseDaemonMode(c.DaemonMode); err != nil || mode != DaemonModeDedicated ||
+			c.DaemonConfig.FsDriver != FsDriverFusedev {
+			return errors.New("nydusd idle timeout requires the fusedev driver in dedicated daemon mode")
 		}
 	}
 	if c.DaemonConfig.ThreadsNumber > 1024 {
