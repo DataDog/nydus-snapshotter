@@ -33,17 +33,17 @@ func (c *CacheMetricsCollector) Collect() {
 		(c.Metrics.PrefetchBeginTimeSecs*1000 +
 			c.Metrics.PrefetchCumulativeTimeMillis)
 
-	data.CachePartialHits.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.PartialHits))
-	data.CacheWholeHits.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.WholeHits))
-	data.CacheTotalRequests.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.Total))
-	data.CacheEntriesCount.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.EntriesCount))
-	data.CachePrefetchDataBytes.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.PrefetchDataAmount))
-	data.CachePrefetchRequestsCount.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.PrefetchRequestsCount))
-	data.CachePrefetchWorkers.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.PrefetchWorkers))
-	data.CachePrefetchUnmergedChunks.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.PrefetchUnmergedChunks))
-	data.CachePrefetchCumulativeTimeMillis.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.PrefetchCumulativeTimeMillis))
-	data.CachePrefetchTotalDurationMillis.WithLabelValues(c.ImageRef).Set(float64(prefetchTotalDuration))
-	data.CacheBufferedBackendSize.WithLabelValues(c.ImageRef).Set(float64(c.Metrics.BufferedBackendSize))
+	data.CachePartialHits.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.PartialHits))
+	data.CacheWholeHits.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.WholeHits))
+	data.CacheTotalRequests.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.Total))
+	data.CacheEntriesCount.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.EntriesCount))
+	data.CachePrefetchDataBytes.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.PrefetchDataAmount))
+	data.CachePrefetchRequestsCount.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.PrefetchRequestsCount))
+	data.CachePrefetchWorkers.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.PrefetchWorkers))
+	data.CachePrefetchUnmergedChunks.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.PrefetchUnmergedChunks))
+	data.CachePrefetchCumulativeTimeMillis.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.PrefetchCumulativeTimeMillis))
+	data.CachePrefetchTotalDurationMillis.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(prefetchTotalDuration))
+	data.CacheBufferedBackendSize.WithLabelValues(c.ImageRef, c.DaemonID).Set(float64(c.Metrics.BufferedBackendSize))
 }
 
 func (c *CacheMetricsVecCollector) Collect() {

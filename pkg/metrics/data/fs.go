@@ -20,7 +20,7 @@ var (
 			Name: "nydusd_total_read_bytes",
 			Help: "Total bytes read against the nydus filesystem",
 		},
-		[]string{imageRefLabel},
+		[]string{imageRefLabel, daemonIDLabel},
 		ttl.DefaultTTL,
 	)
 
@@ -29,7 +29,7 @@ var (
 			Name: "nydusd_read_hits",
 			Help: "Total number of successful read operations.",
 		},
-		[]string{imageRefLabel},
+		[]string{imageRefLabel, daemonIDLabel},
 		ttl.DefaultTTL,
 	)
 	FsReadError = ttl.NewGaugeVecWithTTL(
@@ -37,7 +37,7 @@ var (
 			Name: "nydusd_read_errors",
 			Help: "Total number of failed read operations.",
 		},
-		[]string{imageRefLabel},
+		[]string{imageRefLabel, daemonIDLabel},
 		ttl.DefaultTTL,
 	)
 	TotalHungIO = prometheus.NewGauge(
@@ -54,7 +54,7 @@ var MetricHists = []*mtypes.MetricHistogram{
 		Desc: prometheus.NewDesc(
 			"nydusd_cumulative_read_block_bytes",
 			"Cumulative read size histogram for different block size, in bytes.",
-			[]string{imageRefLabel},
+			[]string{imageRefLabel, daemonIDLabel},
 			prometheus.Labels{},
 		),
 		Buckets: []uint64{1, 4, 16, 64, 128, 512, 1024, 2048},
@@ -66,7 +66,7 @@ var MetricHists = []*mtypes.MetricHistogram{
 		Desc: prometheus.NewDesc(
 			"nydusd_read_latency_microseconds",
 			"Read latency histogram, in microseconds",
-			[]string{imageRefLabel},
+			[]string{imageRefLabel, daemonIDLabel},
 			prometheus.Labels{},
 		),
 		Buckets: []uint64{1, 20, 50, 100, 500, 1000, 2000, 4000},
