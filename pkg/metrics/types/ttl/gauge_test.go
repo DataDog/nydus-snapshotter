@@ -77,3 +77,17 @@ func TestNewGaugeVecWithTTL(t *testing.T) {
 	assert.Equal(t, 0, len(g.labelValueMap))
 	g.mu.Unlock()
 }
+
+func TestGaugeVecWithTTLExpiresMultipleLabels(t *testing.T) {
+	defaultCleanUpPeriod = 100 * time.Millisecond
+	g := NewGaugeVecWithTTL(prometheus.GaugeOpts{Name: "test_multi_label", Help: "test"},
+		[]string{"image_ref", "daemon_id"}, 50*time.Millisecond)
+	g.WithLabelValues("registry.example.com/app:v1", "daemon-1").Set(1)
+
+	assert.Eventually(t, func() bool {
+		ch := make(chan prometheus.Metric, 1)
+		g.Collect(ch)
+		close(ch)
+		return len(ch) == 0
+	}, 2*time.Second, 50*time.Millisecond)
+}
