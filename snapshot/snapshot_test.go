@@ -715,3 +715,20 @@ func TestCleanupSnapshotDirectoryKeepsPerPodInstanceMountedAgain(t *testing.T) {
 	require.NoError(t, s.cleanupSnapshotDirectory(ctx, dir))
 	assert.NoDirExists(t, dir)
 }
+
+func TestCleanupWithoutSnapshots(t *testing.T) {
+	ctx := context.Background()
+	snapshotterRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(snapshotterRoot, "snapshots"), 0o700))
+	ms, err := storage.NewMetaStore(filepath.Join(snapshotterRoot, "metadata.db"))
+	require.NoError(t, err)
+	db, err := store.NewDatabase(snapshotterRoot)
+	require.NoError(t, err)
+	cacheMgr, err := cache.NewManager(cache.Opt{CacheDir: filepath.Join(snapshotterRoot, "cache")})
+	require.NoError(t, err)
+	nydusFs, err := filesystem.NewFileSystem(ctx, filesystem.WithCacheManager(cacheMgr))
+	require.NoError(t, err)
+	s := &snapshotter{root: snapshotterRoot, ms: ms, db: db, fs: nydusFs}
+
+	require.NoError(t, s.Cleanup(ctx))
+}
