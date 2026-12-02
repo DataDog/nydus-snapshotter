@@ -15,6 +15,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/containerd/nydus-snapshotter/pkg/auth"
+	"github.com/containerd/nydus-snapshotter/pkg/errdefs"
 	"github.com/containerd/nydus-snapshotter/pkg/filesystem"
 	"github.com/containerd/nydus-snapshotter/pkg/rafs"
 )
@@ -50,6 +51,10 @@ func (o *snapshotter) referencedRafsInstances(ctx context.Context) (map[string]s
 		}
 		return nil
 	})
+	// The metastore has no bucket before the first snapshot.
+	if errdefs.IsNotFound(err) {
+		return referenced, nil
+	}
 	return referenced, err
 }
 

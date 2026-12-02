@@ -135,3 +135,11 @@ func TestViewIsRecordedBeforeMount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, referenced, meta)
 }
+
+func TestReferencedRafsInstancesWithoutSnapshots(t *testing.T) {
+	s := newReleaseTestSnapshotter(t)
+
+	referenced, err := s.referencedRafsInstances(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, referenced)
+}
