@@ -30,6 +30,16 @@ import (
 func Start(ctx context.Context, cfg *config.SnapshotterConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Before NewSnapshotter: it renews the credentials of the RAFS instances it recovers.
+	if cfg.RemoteConfig.AuthConfig.EnableKubeletCredentialProviders {
+		if err := auth.InitKubeletProvider(
+			cfg.RemoteConfig.AuthConfig.CredentialProviderConfig,
+			cfg.RemoteConfig.AuthConfig.CredentialProviderBinDir,
+		); err != nil {
+			return errors.Wrap(err, "failed to initialize kubelet credential provider")
+		}
+	}
+
 	rs, err := snapshot.NewSnapshotter(ctx, cfg)
 	if err != nil {
 		return errors.Wrap(err, "failed to initialize snapshotter")
@@ -47,15 +57,6 @@ func Start(ctx context.Context, cfg *config.SnapshotterConfig) error {
 	if cfg.RemoteConfig.AuthConfig.EnableKubeconfigKeychain {
 		if err := auth.InitKubeSecretListener(ctx, cfg.RemoteConfig.AuthConfig.KubeconfigPath); err != nil {
 			return err
-		}
-	}
-
-	if cfg.RemoteConfig.AuthConfig.EnableKubeletCredentialProviders {
-		if err := auth.InitKubeletProvider(
-			cfg.RemoteConfig.AuthConfig.CredentialProviderConfig,
-			cfg.RemoteConfig.AuthConfig.CredentialProviderBinDir,
-		); err != nil {
-			return errors.Wrap(err, "failed to initialize kubelet credential provider")
 		}
 	}
 
