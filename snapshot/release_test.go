@@ -122,3 +122,16 @@ func TestReleaseUnreferencedPerPodInstances(t *testing.T) {
 	assert.NotNil(t, rafs.RafsGlobalCache.Get(usedPerPod))
 	assert.Nil(t, rafs.RafsGlobalCache.Get(removedPerPod))
 }
+
+func TestViewIsRecordedBeforeMount(t *testing.T) {
+	s := newReleaseTestSnapshotter(t)
+	meta := commitTestSnapshot(t, s, "meta", "", map[string]string{label.NydusMetaLayer: "true"})
+	require.NoError(t, os.MkdirAll(s.upperPath(meta), 0o755))
+
+	_, err := s.View(context.Background(), "view", "meta")
+	require.ErrorContains(t, err, "mount rafs")
+
+	referenced, err := s.referencedRafsInstances(context.Background())
+	require.NoError(t, err)
+	assert.Contains(t, referenced, meta)
+}

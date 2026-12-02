@@ -556,6 +556,15 @@ func (o *snapshotter) View(ctx context.Context, key, parent string, opts ...snap
 		metaSnapshotID   string
 	)
 
+	if !label.IsNydusMetaLayer(pInfo.Labels) && label.IsNydusDataLayer(pInfo.Labels) {
+		return nil, errors.New("only can view nydus topmost layer")
+	}
+	// Created before the mount, so that releasing unreferenced RAFS instances sees the view.
+	base, s, err := o.createSnapshot(ctx, snapshots.KindView, key, parent, opts)
+	if err != nil {
+		return nil, err
+	}
+
 	if label.IsNydusMetaLayer(pInfo.Labels) {
 		// Nydusd might not be running. We should run nydusd to reflect the rootfs.
 		if err = o.fs.WaitUntilReady(pID, pInfo.Labels); err != nil {
@@ -574,15 +583,8 @@ func (o *snapshotter) View(ctx context.Context, key, parent string, opts ...snap
 
 		needRemoteMounts = true
 		metaSnapshotID = pID
-	} else if label.IsNydusDataLayer(pInfo.Labels) {
-		return nil, errors.New("only can view nydus topmost layer")
 	}
 	// Otherwise, it is OCI snapshots
-
-	base, s, err := o.createSnapshot(ctx, snapshots.KindView, key, parent, opts)
-	if err != nil {
-		return nil, err
-	}
 
 	if o.fs.TarfsEnabled() && label.IsTarfsDataLayer(pInfo.Labels) {
 		log.L.Infof("Prepare view snapshot %s in Nydus tarfs mode", pID)
