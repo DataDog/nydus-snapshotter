@@ -12,6 +12,7 @@ import (
 
 	"github.com/containerd/nydus-snapshotter/config"
 	"github.com/containerd/nydus-snapshotter/pkg/daemon"
+	"github.com/containerd/nydus-snapshotter/pkg/errdefs"
 	"github.com/containerd/nydus-snapshotter/pkg/rafs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -305,4 +306,49 @@ func listRafsInstances(t *testing.T, db *Database) map[string]rafs.Rafs {
 	require.NoError(t, err)
 
 	return instances
+}
+
+func TestImageBlobs(t *testing.T) {
+	db, err := NewDatabase(t.TempDir())
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	walk := func() map[string][]string {
+		got := map[string][]string{}
+		require.NoError(t, db.WalkImageBlobs(ctx, func(snapshotID string, blobIDs []string) error {
+			got[snapshotID] = blobIDs
+			return nil
+		}))
+		return got
+	}
+
+	require.NoError(t, db.SaveImageBlobs(ctx, "1", []string{"a", "b"}))
+	require.NoError(t, db.SaveImageBlobs(ctx, "2", []string{"c"}))
+	require.NoError(t, db.SaveImageBlobs(ctx, "1", []string{"a", "d"}))
+	assert.Equal(t, map[string][]string{"1": {"a", "d"}, "2": {"c"}}, walk())
+
+	require.NoError(t, db.DeleteImageBlobs(ctx, "1"))
+	require.NoError(t, db.DeleteImageBlobs(ctx, "missing"))
+	assert.Equal(t, map[string][]string{"2": {"c"}}, walk())
+}
+
+func TestUpdateRafsInstanceRequiresRecord(t *testing.T) {
+	db, err := NewDatabase(t.TempDir())
+	require.NoError(t, err)
+	ctx := context.Background()
+	instance := &rafs.Rafs{SnapshotID: "24-userns-65536"}
+
+	require.ErrorIs(t, db.UpdateRafsInstance(ctx, instance), errdefs.ErrNotFound)
+	require.NoError(t, db.AddRafsInstance(ctx, instance))
+	instance.UnderlyingFiles = []string{"/cache/a.blob.data"}
+	require.NoError(t, db.UpdateRafsInstance(ctx, instance))
+	require.NoError(t, db.DeleteRafsInstance(ctx, instance.SnapshotID))
+	require.ErrorIs(t, db.UpdateRafsInstance(ctx, instance), errdefs.ErrNotFound)
+
+	var records int
+	require.NoError(t, db.WalkRafsInstances(ctx, func(*rafs.Rafs) error {
+		records++
+		return nil
+	}))
+	require.Zero(t, records)
 }

@@ -59,6 +59,7 @@ type Filesystem struct {
 	nydusdBinaryPath    string
 	rootMountpoint      string
 	snapshotMutexMap    sync.Map
+	cacheGCMu           sync.RWMutex
 }
 
 // NewFileSystem initialize Filesystem instance
@@ -310,13 +311,8 @@ func (fs *Filesystem) WaitUntilReady(snapshotID string, labels map[string]string
 			return nil
 		}
 
-		fsManager, err := fs.getManager(rafs.GetFsDriver())
-		if err != nil {
-			return errors.Wrap(err, "failed to get manager")
-		}
-		err = fsManager.UpdateRafsInstance(rafs)
-		if err != nil {
-			return errors.Wrap(err, "failed to update rafs instance")
+		if err := fs.persistUnderlyingFiles(rafs); err != nil {
+			return err
 		}
 		log.L.Debugf("Nydus remote snapshot %s is ready", snapshotID)
 	}
@@ -373,6 +369,51 @@ func (fs *Filesystem) RefreshUnderlyingFiles(instance *racache.Rafs) error {
 	instance.UpdateUnderlyingFiles(cacheMetrics.UnderlyingFiles, &d.RafsCache)
 
 	return nil
+}
+
+// ReconcileUnderlyingFiles refreshes and persists instance.UnderlyingFiles. It never creates a
+// missing instance record.
+func (fs *Filesystem) ReconcileUnderlyingFiles(instance *racache.Rafs) error {
+	if err := fs.RefreshUnderlyingFiles(instance); err != nil {
+		return err
+	}
+	return fs.persistUnderlyingFiles(instance)
+}
+
+func (fs *Filesystem) persistUnderlyingFiles(instance *racache.Rafs) error {
+	fsManager, err := fs.getManager(instance.GetFsDriver())
+	if err != nil {
+		return errors.Wrap(err, "failed to get manager")
+	}
+	// The record is missing while Mount runs and after unmount: recreating it would outlive the instance.
+	if err := fsManager.UpdateRafsInstance(instance); err != nil && !errdefs.IsNotFound(err) {
+		return errors.Wrap(err, "failed to update rafs instance")
+	}
+	return saveImageBlobs(fsManager, instance)
+}
+
+func saveImageBlobs(fsManager *manager.Manager, instance *racache.Rafs) error {
+	blobIDs := cache.BlobIDsFromFiles(instance.UnderlyingFiles)
+	if len(blobIDs) == 0 {
+		return nil
+	}
+	if err := fsManager.SaveImageBlobs(instance.GetSourceSnapshotID(), blobIDs); err != nil {
+		return errors.Wrapf(err, "save image blobs of rafs instance %s", instance.SnapshotID)
+	}
+	return nil
+}
+
+func (fs *Filesystem) addRafsInstance(d *daemon.Daemon, instance *racache.Rafs) {
+	fs.cacheGCMu.RLock()
+	defer fs.cacheGCMu.RUnlock()
+	d.AddRafsInstance(instance)
+}
+
+// LockCacheGC blocks RAFS instance registration until the returned function is called. Hold it from
+// the cache GC usage snapshot until the unused blobs are deleted.
+func (fs *Filesystem) LockCacheGC() func() {
+	fs.cacheGCMu.Lock()
+	return fs.cacheGCMu.Unlock
 }
 
 // Mount will be called when containerd snapshotter prepare remote snapshotter
@@ -543,7 +584,7 @@ func (fs *Filesystem) Mount(ctx context.Context, snapshotID string, labels map[s
 			}
 		}
 
-		d.AddRafsInstance(rafs)
+		fs.addRafsInstance(d, rafs)
 
 		// if publicKey is not empty we should verify bootstrap file of image
 		err = fs.verifier.Verify(labels, bootstrap)
@@ -604,6 +645,14 @@ func (fs *Filesystem) Mount(ctx context.Context, snapshotID string, labels map[s
 	}
 
 	return nil
+}
+
+// LockSnapshot excludes Mount for snapshotID, and for the per-pod RAFS instances derived from it,
+// until the returned function is called.
+func (fs *Filesystem) LockSnapshot(snapshotID string) func() {
+	mu := fs.getSnapshotMutex(label.SourceSnapshotID(snapshotID))
+	mu.Lock()
+	return mu.Unlock
 }
 
 func (fs *Filesystem) getSnapshotMutex(snapshotID string) *sync.Mutex {
@@ -737,6 +786,10 @@ func (fs *Filesystem) umountRafsInstance(rafs *racache.Rafs) error {
 		fsManager, err := fs.getManager(rafs.GetFsDriver())
 		if err != nil {
 			return errors.Wrapf(err, "get manager for filesystem instance %s", rafs.DaemonID)
+		}
+
+		if err := saveImageBlobs(fsManager, rafs); err != nil {
+			log.L.WithError(err).Warn("image blobs may be removed by cache GC while the image is still present")
 		}
 
 		daemon, daemonErr := fs.getDaemonByRafs(rafs)

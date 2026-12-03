@@ -11,16 +11,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/containerd/containerd/v2/core/mount"
 	"github.com/containerd/containerd/v2/core/snapshots"
 	"github.com/containerd/containerd/v2/core/snapshots/storage"
 	"github.com/containerd/nydus-snapshotter/config"
+	"github.com/containerd/nydus-snapshotter/pkg/cache"
 	"github.com/containerd/nydus-snapshotter/pkg/filesystem"
 	"github.com/containerd/nydus-snapshotter/pkg/label"
 	"github.com/containerd/nydus-snapshotter/pkg/rafs"
+	"github.com/containerd/nydus-snapshotter/pkg/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -546,9 +550,12 @@ func TestRemoveCleansUpDirectoriesOnlyAfterCommit(t *testing.T) {
 	snapshotterRoot := t.TempDir()
 	ms, err := storage.NewMetaStore(filepath.Join(snapshotterRoot, "metadata.db"))
 	require.NoError(t, err)
+	db, err := store.NewDatabase(snapshotterRoot)
+	require.NoError(t, err)
 	s := &snapshotter{
 		root:       snapshotterRoot,
 		ms:         ms,
+		db:         db,
 		fs:         &filesystem.Filesystem{},
 		syncRemove: true,
 	}
@@ -602,4 +609,126 @@ func forbidFileWrites(t *testing.T) func() {
 	return func() {
 		require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old))
 	}
+}
+
+func TestCleanupKeepsBlobsOfPresentImages(t *testing.T) {
+	originalInstances := rafs.RafsGlobalCache.List()
+	rafs.RafsGlobalCache.SetIntances(make(map[string]*rafs.Rafs))
+	t.Cleanup(func() {
+		rafs.RafsGlobalCache.SetIntances(originalInstances)
+	})
+
+	ctx := context.Background()
+	snapshotterRoot := t.TempDir()
+	ms, err := storage.NewMetaStore(filepath.Join(snapshotterRoot, "metadata.db"))
+	require.NoError(t, err)
+	db, err := store.NewDatabase(snapshotterRoot)
+	require.NoError(t, err)
+	cacheDir := filepath.Join(snapshotterRoot, "cache")
+	cacheMgr, err := cache.NewManager(cache.Opt{CacheDir: cacheDir})
+	require.NoError(t, err)
+	nydusFs, err := filesystem.NewFileSystem(ctx, filesystem.WithCacheManager(cacheMgr))
+	require.NoError(t, err)
+	s := &snapshotter{
+		root:       snapshotterRoot,
+		ms:         ms,
+		db:         db,
+		fs:         nydusFs,
+		syncRemove: true,
+	}
+
+	txCtx, trans, err := ms.TransactionContext(ctx, true)
+	require.NoError(t, err)
+	_, err = storage.CreateSnapshot(txCtx, snapshots.KindActive, "meta-key", "")
+	require.NoError(t, err)
+	metaID, err := storage.CommitActive(txCtx, "meta-key", "meta", snapshots.Usage{})
+	require.NoError(t, err)
+	require.NoError(t, trans.Commit())
+	require.NoError(t, os.MkdirAll(s.snapshotDir(metaID), 0o755))
+
+	imageBlob := strings.Repeat("a", 64)
+	orphanBlob := strings.Repeat("b", 64)
+	removedImageBlob := strings.Repeat("c", 64)
+	for _, blob := range []string{imageBlob, orphanBlob, removedImageBlob} {
+		require.NoError(t, os.WriteFile(filepath.Join(cacheDir, blob+".blob.data"), nil, 0o600))
+	}
+	require.NoError(t, db.SaveImageBlobs(ctx, metaID, []string{imageBlob}))
+	require.NoError(t, db.SaveImageBlobs(ctx, "999", []string{removedImageBlob}))
+
+	require.NoError(t, s.Cleanup(ctx))
+	assert.FileExists(t, filepath.Join(cacheDir, imageBlob+".blob.data"))
+	assert.NoFileExists(t, filepath.Join(cacheDir, orphanBlob+".blob.data"))
+	assert.NoFileExists(t, filepath.Join(cacheDir, removedImageBlob+".blob.data"))
+	assert.Equal(t, map[string][]string{metaID: {imageBlob}}, imageBlobs(t, db))
+
+	require.NoError(t, s.Remove(ctx, "meta"))
+	require.NoError(t, s.Cleanup(ctx))
+	assert.NoFileExists(t, filepath.Join(cacheDir, imageBlob+".blob.data"))
+	assert.Empty(t, imageBlobs(t, db))
+}
+
+func imageBlobs(t *testing.T, db *store.Database) map[string][]string {
+	t.Helper()
+	got := map[string][]string{}
+	require.NoError(t, db.WalkImageBlobs(context.Background(), func(snapshotID string, blobIDs []string) error {
+		got[snapshotID] = blobIDs
+		return nil
+	}))
+	return got
+}
+
+func TestCleanupSnapshotDirectoryKeepsPerPodInstanceMountedAgain(t *testing.T) {
+	originalInstances := rafs.RafsGlobalCache.List()
+	rafs.RafsGlobalCache.SetIntances(make(map[string]*rafs.Rafs))
+	t.Cleanup(func() {
+		rafs.RafsGlobalCache.SetIntances(originalInstances)
+	})
+
+	ctx := context.Background()
+	snapshotterRoot := t.TempDir()
+	db, err := store.NewDatabase(snapshotterRoot)
+	require.NoError(t, err)
+	s := &snapshotter{root: snapshotterRoot, db: db, fs: &filesystem.Filesystem{}}
+
+	idMappedID := label.RafsInstanceID("50", &label.IDMapping{External: 100000, Range: 65536})
+	dir := s.snapshotDir(idMappedID)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	unlockMount := s.fs.LockSnapshot("50")
+	cleaned := make(chan error)
+	go func() {
+		cleaned <- s.cleanupSnapshotDirectory(ctx, dir)
+	}()
+	select {
+	case err := <-cleaned:
+		t.Fatalf("cleanup ran during Mount: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	rafs.RafsGlobalCache.Add(&rafs.Rafs{SnapshotID: idMappedID, SourceSnapshotID: "50", SnapshotDir: dir})
+	unlockMount()
+
+	require.NoError(t, <-cleaned)
+	assert.DirExists(t, dir)
+	assert.NotNil(t, rafs.RafsGlobalCache.Get(idMappedID))
+
+	rafs.RafsGlobalCache.Remove(idMappedID)
+	require.NoError(t, s.cleanupSnapshotDirectory(ctx, dir))
+	assert.NoDirExists(t, dir)
+}
+
+func TestCleanupWithoutSnapshots(t *testing.T) {
+	ctx := context.Background()
+	snapshotterRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(snapshotterRoot, "snapshots"), 0o700))
+	ms, err := storage.NewMetaStore(filepath.Join(snapshotterRoot, "metadata.db"))
+	require.NoError(t, err)
+	db, err := store.NewDatabase(snapshotterRoot)
+	require.NoError(t, err)
+	cacheMgr, err := cache.NewManager(cache.Opt{CacheDir: filepath.Join(snapshotterRoot, "cache")})
+	require.NoError(t, err)
+	nydusFs, err := filesystem.NewFileSystem(ctx, filesystem.WithCacheManager(cacheMgr))
+	require.NoError(t, err)
+	s := &snapshotter{root: snapshotterRoot, ms: ms, db: db, fs: nydusFs}
+
+	require.NoError(t, s.Cleanup(ctx))
 }

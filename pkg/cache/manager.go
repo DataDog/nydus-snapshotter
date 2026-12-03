@@ -10,6 +10,8 @@ import (
 	"context"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,4 +151,16 @@ func ExtractBlobIDFromFilename(filename string) string {
 
 	// If no suffix matches, assume it's already a blob ID
 	return filename
+}
+
+// BlobIDsFromFiles returns the sorted, deduplicated blob IDs of the cache files at paths.
+func BlobIDsFromFiles(paths []string) []string {
+	var blobIDs []string
+	for _, p := range paths {
+		if blobID := ExtractBlobIDFromFilename(filepath.Base(p)); blobID != "" {
+			blobIDs = append(blobIDs, blobID)
+		}
+	}
+	slices.Sort(blobIDs)
+	return slices.Compact(blobIDs)
 }

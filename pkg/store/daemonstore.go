@@ -63,6 +63,10 @@ func (s *DaemonRafsStore) WalkRafsInstances(ctx context.Context, cb func(*rafs.R
 	return s.db.WalkRafsInstances(ctx, cb)
 }
 
+func (s *DaemonRafsStore) SaveImageBlobs(snapshotID string, blobIDs []string) error {
+	return s.db.SaveImageBlobs(context.TODO(), snapshotID, blobIDs)
+}
+
 func (s *DaemonRafsStore) NextInstanceSeq() (uint64, error) {
 	return s.db.NextInstanceSeq()
 }

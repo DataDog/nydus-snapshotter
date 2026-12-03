@@ -32,6 +32,7 @@ const (
 //	- v1:
 //		- daemons
 //		- instances
+//		- image_blobs
 
 var (
 	v1RootBucket = []byte("v1")
@@ -42,6 +43,9 @@ var (
 	// RAFS filesystem instances.
 	// A RAFS filesystem may have associated daemon or not.
 	instancesBucket = []byte("instances")
+	// Cache blob IDs of each image, keyed by the image's RAFS source snapshot ID.
+	// Cache GC keeps these blobs until the snapshot is removed, even without a RAFS instance.
+	imageBlobsBucket = []byte("image_blobs")
 )
 
 // Database keeps infos that need to survive among snapshotter restart
@@ -85,6 +89,11 @@ func getDaemonsBucket(tx *bolt.Tx) *bolt.Bucket {
 func getInstancesBucket(tx *bolt.Tx) *bolt.Bucket {
 	bucket := tx.Bucket(v1RootBucket)
 	return bucket.Bucket(instancesBucket)
+}
+
+func getImageBlobsBucket(tx *bolt.Tx) *bolt.Bucket {
+	bucket := tx.Bucket(v1RootBucket)
+	return bucket.Bucket(imageBlobsBucket)
 }
 
 func updateObject(bucket *bolt.Bucket, key string, obj interface{}) error {
@@ -161,6 +170,10 @@ func (db *Database) initDatabase() error {
 
 		if _, err := bk.CreateBucketIfNotExists(instancesBucket); err != nil {
 			return errors.Wrapf(err, "bucket %s", instancesBucket)
+		}
+
+		if _, err := bk.CreateBucketIfNotExists(imageBlobsBucket); err != nil {
+			return errors.Wrapf(err, "bucket %s", imageBlobsBucket)
 		}
 
 		if val := bk.Get(versionKey); val == nil {
@@ -287,10 +300,14 @@ func (db *Database) AddRafsInstance(_ context.Context, instance *rafs.Rafs) erro
 	})
 }
 
+// UpdateRafsInstance returns ErrNotFound if the instance has no record.
 func (db *Database) UpdateRafsInstance(_ context.Context, instance *rafs.Rafs) error {
 	return db.db.Update(func(tx *bolt.Tx) error {
 		bucket := getInstancesBucket(tx)
 
+		if bucket.Get([]byte(instance.SnapshotID)) == nil {
+			return errdefs.ErrNotFound
+		}
 		return updateObject(bucket, instance.SnapshotID, instance)
 	})
 }
@@ -304,6 +321,33 @@ func (db *Database) DeleteRafsInstance(_ context.Context, snapshotID string) err
 		}
 
 		return nil
+	})
+}
+
+func (db *Database) SaveImageBlobs(_ context.Context, snapshotID string, blobIDs []string) error {
+	return db.db.Update(func(tx *bolt.Tx) error {
+		return updateObject(getImageBlobsBucket(tx), snapshotID, blobIDs)
+	})
+}
+
+func (db *Database) DeleteImageBlobs(_ context.Context, snapshotID string) error {
+	return db.db.Update(func(tx *bolt.Tx) error {
+		if err := getImageBlobsBucket(tx).Delete([]byte(snapshotID)); err != nil {
+			return errors.Wrapf(err, "delete image blobs of snapshot %s", snapshotID)
+		}
+		return nil
+	})
+}
+
+func (db *Database) WalkImageBlobs(_ context.Context, cb func(snapshotID string, blobIDs []string) error) error {
+	return db.db.View(func(tx *bolt.Tx) error {
+		return getImageBlobsBucket(tx).ForEach(func(key, value []byte) error {
+			var blobIDs []string
+			if err := json.Unmarshal(value, &blobIDs); err != nil {
+				return errors.Wrapf(err, "unmarshal image blobs %s", key)
+			}
+			return cb(string(key), blobIDs)
+		})
 	})
 }
 
