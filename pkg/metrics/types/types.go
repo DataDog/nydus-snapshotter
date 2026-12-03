@@ -64,7 +64,7 @@ type MetricHistogram struct {
 	constHists []prometheus.Metric
 }
 
-func (h *MetricHistogram) ToConstHistogram(m *types.FsMetrics, imageRef string) (prometheus.Metric, error) {
+func (h *MetricHistogram) ToConstHistogram(m *types.FsMetrics, imageRef, daemonID string) (prometheus.Metric, error) {
 	var count, sum uint64
 	counters := h.GetCounters(m)
 	hmap := make(map[float64]uint64)
@@ -83,7 +83,7 @@ func (h *MetricHistogram) ToConstHistogram(m *types.FsMetrics, imageRef string) 
 		h.Desc,
 		count, float64(sum),
 		hmap,
-		imageRef,
+		imageRef, daemonID,
 	), nil
 }
 

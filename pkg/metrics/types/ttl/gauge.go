@@ -14,6 +14,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
+// Label values (image references, daemon IDs) never contain a NUL byte.
+const labelValueSep = "\x00"
+
 var (
 	defaultCleanUpPeriod = 10 * time.Minute
 	DefaultTTL           = 3 * time.Minute
@@ -57,7 +60,7 @@ func (gv *GaugeVec) cleanUpExpired() {
 		gv.mu.Lock()
 		for k, v := range gv.labelValueMap {
 			if time.Now().After(v) {
-				gv.DeleteLabelValues(k.value)
+				gv.DeleteLabelValues(strings.Split(k.value, labelValueSep)...)
 				delete(gv.labelValueMap, k)
 			}
 		}
@@ -77,8 +80,8 @@ func (gv *GaugeVec) WithLabelValues(val ...string) *GaugeWithTTL {
 func (gwt *GaugeWithTTL) Set(val float64) {
 	gwt.vec.mu.Lock()
 	gwt.vec.labelValueMap[LabelWithValue{
-		name:  strings.Join(gwt.vec.labelName, ","),
-		value: strings.Join(gwt.labelValue, ","),
+		name:  strings.Join(gwt.vec.labelName, labelValueSep),
+		value: strings.Join(gwt.labelValue, labelValueSep),
 	}] = time.Now().Add(gwt.vec.ttl)
 	gwt.vec.mu.Unlock()
 	gwt.gauge.Set(val)

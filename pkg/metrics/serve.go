@@ -136,6 +136,7 @@ func (s *Server) CollectFsMetrics(ctx context.Context) {
 				fsMetricsVec = append(fsMetricsVec, collector.FsMetricsCollector{
 					Metrics:  fsMetrics,
 					ImageRef: i.ImageID,
+					DaemonID: d.ID(),
 				})
 			}
 		}

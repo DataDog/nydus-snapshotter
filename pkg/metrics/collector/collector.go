@@ -27,8 +27,8 @@ func NewDaemonEventCollector(ev types.DaemonState) *DaemonEventCollector {
 	return &DaemonEventCollector{event: ev}
 }
 
-func NewFsMetricsCollector(m *types.FsMetrics, imageRef string) *FsMetricsCollector {
-	return &FsMetricsCollector{m, imageRef}
+func NewFsMetricsCollector(m *types.FsMetrics, imageRef, daemonID string) *FsMetricsCollector {
+	return &FsMetricsCollector{m, imageRef, daemonID}
 }
 
 func NewFsMetricsVecCollector() *FsMetricsVecCollector {

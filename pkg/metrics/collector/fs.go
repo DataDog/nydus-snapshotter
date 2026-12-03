@@ -22,6 +22,7 @@ var OPCodeMap = map[uint32]string{
 type FsMetricsCollector struct {
 	Metrics  *types.FsMetrics
 	ImageRef string
+	DaemonID string
 }
 
 type FsMetricsVecCollector struct {
@@ -38,12 +39,12 @@ func (f *FsMetricsCollector) Collect() {
 		log.L.Warnf("can not collect FS metrics: Metrics is nil")
 		return
 	}
-	data.FsTotalRead.WithLabelValues(f.ImageRef).Set(float64(f.Metrics.DataRead))
-	data.FsReadHit.WithLabelValues(f.ImageRef).Set(float64(f.Metrics.FopHits[mtypes.Read]))
-	data.FsReadError.WithLabelValues(f.ImageRef).Set(float64(f.Metrics.FopErrors[mtypes.Read]))
+	data.FsTotalRead.WithLabelValues(f.ImageRef, f.DaemonID).Set(float64(f.Metrics.DataRead))
+	data.FsReadHit.WithLabelValues(f.ImageRef, f.DaemonID).Set(float64(f.Metrics.FopHits[mtypes.Read]))
+	data.FsReadError.WithLabelValues(f.ImageRef, f.DaemonID).Set(float64(f.Metrics.FopErrors[mtypes.Read]))
 
 	for _, h := range data.MetricHists {
-		o, err := h.ToConstHistogram(f.Metrics, f.ImageRef)
+		o, err := h.ToConstHistogram(f.Metrics, f.ImageRef, f.DaemonID)
 		if err != nil {
 			log.L.Warnf("failed to new const histogram for %s, error: %v", h.Desc.String(), err)
 			return
