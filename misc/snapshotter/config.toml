@@ -39,6 +39,9 @@ threads_number = 4
 log_rotation_size = 100
 # Nydusd failover policy, can be "none", "resend" or "flush"
 failover_policy = "resend"
+# Stop the nydusd of an image this long after its last container is removed, e.g. "5m".
+# "0s" keeps it running until the image is removed. Requires fusedev in dedicated mode.
+idle_timeout = "0s"
 
 [cgroup]
 # Whether to use separate cgroup for nydusd.

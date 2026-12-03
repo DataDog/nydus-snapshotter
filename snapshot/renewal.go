@@ -20,17 +20,20 @@ import (
 // startCredentialRenewal initializes the credential store, runs an initial
 // reconciliation, and starts a background goroutine that periodically
 // renews credentials and hot-reloads running nydusd daemons.
-func startCredentialRenewal(ctx context.Context, interval time.Duration, managers []*mgr.Manager) {
+// With referenced set, it renews only the RAFS instances that referenced returns.
+func startCredentialRenewal(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc) {
 	auth.InitCredentialStore(interval)
-	reconcileCredentials(ctx, managers)
+	reconcileCredentials(ctx, managers, referenced)
 
 	log.G(ctx).WithField("interval", interval).Info("credential renewal initialized")
-	go credentialRenewalLoop(ctx, interval, managers)
+	go credentialRenewalLoop(ctx, interval, managers, referenced)
 }
+
+type referencedFunc func(context.Context) (map[string]struct{}, error)
 
 // credentialRenewalLoop is the background goroutine that periodically
 // reconciles and renews credentials.
-func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers []*mgr.Manager) {
+func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -39,7 +42,7 @@ func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			reconcileCredentials(ctx, managers)
+			reconcileCredentials(ctx, managers, referenced)
 		}
 	}
 }
@@ -53,8 +56,15 @@ func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers
 // - entry not in store, live in RAFS: add + hot-reload (fusedev only)
 // - entry not in store, not live in RAFS: nothing
 // - entry in store, not live in RAFS: evict
-func reconcileCredentials(ctx context.Context, managers []*mgr.Manager) {
+func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenced referencedFunc) {
 	live := make(map[string]struct{})
+	var renew map[string]struct{}
+	if referenced != nil {
+		var err error
+		if renew, err = referenced(ctx); err != nil {
+			log.G(ctx).WithError(err).Warn("failed to find referenced RAFS instances, renewing all credentials")
+		}
+	}
 
 	for _, m := range managers {
 		for _, d := range m.ListDaemons() {
@@ -64,6 +74,9 @@ func reconcileCredentials(ctx context.Context, managers []*mgr.Manager) {
 
 			for _, r := range d.RafsCache.List() {
 				if r.ImageID == "" {
+					continue
+				}
+				if _, ok := renew[r.SnapshotID]; renew != nil && !ok {
 					continue
 				}
 

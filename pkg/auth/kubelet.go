@@ -305,6 +305,16 @@ func (p *KubeletProvider) GetCredentials(req *AuthRequest) (*PassKeyChain, error
 	return kc, nil
 }
 
+func (p *KubeletProvider) forget(ref string) {
+	refSpec, _, err := parseReference(ref)
+	if err != nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.cache, refSpec.String())
+}
+
 // evictExpired removes all expired entries from p.cache.
 func (p *KubeletProvider) evictExpired() {
 	p.mu.Lock()

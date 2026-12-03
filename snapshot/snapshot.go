@@ -250,13 +250,6 @@ func NewSnapshotter(ctx context.Context, cfg *config.SnapshotterConfig) (snapsho
 		return nil, errors.Wrap(err, "initialize filesystem thin layer")
 	}
 
-	// Start credential renewal after NewFileSystem, which calls Manager.Recover()
-	// and populates the daemon caches from the DB. Starting earlier would cause
-	// the initial reconciliation to see empty managers on restart.
-	if interval := cfg.RemoteConfig.AuthConfig.CredentialRenewalInterval; interval > 0 {
-		startCredentialRenewal(ctx, interval, fsManagers)
-	}
-
 	if config.IsSystemControllerEnabled() {
 		systemController, err := system.NewSystemController(nydusFs, fsManagers, config.SystemControllerAddress(), cfg.SystemControllerConfig.UID, cfg.SystemControllerConfig.GID)
 		if err != nil {
@@ -318,6 +311,22 @@ func NewSnapshotter(ctx context.Context, cfg *config.SnapshotterConfig) (snapsho
 		sn.cleanupQueue = newSnapshotCleanupQueue(sn.cleanupSnapshotDirectory)
 	}
 
+	idleTimeout := cfg.DaemonConfig.IdleTimeout
+	// Start credential renewal after NewFileSystem, which calls Manager.Recover()
+	// and populates the daemon caches from the DB. Starting earlier would cause
+	// the initial reconciliation to see empty managers on restart.
+	if interval := cfg.RemoteConfig.AuthConfig.CredentialRenewalInterval; interval > 0 {
+		var referenced referencedFunc
+		if idleTimeout > 0 {
+			referenced = sn.referencedRafsInstances
+		}
+		startCredentialRenewal(ctx, interval, fsManagers, referenced)
+	}
+	if idleTimeout > 0 {
+		log.L.WithField("timeout", idleTimeout).Info("stop idle nydusd daemons")
+		go sn.stopIdleDaemons(ctx, idleTimeout)
+	}
+
 	return sn, nil
 }
 
@@ -346,6 +355,7 @@ func (o *snapshotter) Cleanup(ctx context.Context) error {
 		}
 	}
 
+	o.releaseUnreferencedInstances(ctx, isPerPodInstance)
 	o.reconcileUnknownCacheUsage()
 	unlock := o.fs.LockCacheGC()
 	defer unlock()
@@ -555,6 +565,15 @@ func (o *snapshotter) View(ctx context.Context, key, parent string, opts ...snap
 		metaSnapshotID   string
 	)
 
+	if !label.IsNydusMetaLayer(pInfo.Labels) && label.IsNydusDataLayer(pInfo.Labels) {
+		return nil, errors.New("only can view nydus topmost layer")
+	}
+	// Created before the mount, so that releasing unreferenced RAFS instances sees the view.
+	base, s, err := o.createSnapshot(ctx, snapshots.KindView, key, parent, opts)
+	if err != nil {
+		return nil, err
+	}
+
 	if label.IsNydusMetaLayer(pInfo.Labels) {
 		// Nydusd might not be running. We should run nydusd to reflect the rootfs.
 		if err = o.fs.WaitUntilReady(pID, pInfo.Labels); err != nil {
@@ -573,15 +592,8 @@ func (o *snapshotter) View(ctx context.Context, key, parent string, opts ...snap
 
 		needRemoteMounts = true
 		metaSnapshotID = pID
-	} else if label.IsNydusDataLayer(pInfo.Labels) {
-		return nil, errors.New("only can view nydus topmost layer")
 	}
 	// Otherwise, it is OCI snapshots
-
-	base, s, err := o.createSnapshot(ctx, snapshots.KindView, key, parent, opts)
-	if err != nil {
-		return nil, err
-	}
 
 	if o.fs.TarfsEnabled() && label.IsTarfsDataLayer(pInfo.Labels) {
 		log.L.Infof("Prepare view snapshot %s in Nydus tarfs mode", pID)
@@ -670,15 +682,6 @@ func (o *snapshotter) Remove(ctx context.Context, key string) error {
 		return errors.Wrapf(err, "get snapshot %s", key)
 	}
 
-	var removeRafsSnapshotID string
-	if info.Kind == snapshots.KindActive || info.Kind == snapshots.KindView {
-		if idMapping, parseErr := label.ParseIDMapping(info.Labels); parseErr == nil && idMapping != nil {
-			if metaID, _, metaErr := o.findMetaLayer(ctx, key); metaErr == nil {
-				removeRafsSnapshotID = metaID
-			}
-		}
-	}
-
 	switch {
 	case label.IsNydusMetaLayer(info.Labels):
 		log.L.Infof("[Remove] nydus meta snapshot with key %s snapshot id %s", key, id)
@@ -716,14 +719,6 @@ func (o *snapshotter) Remove(ctx context.Context, key string) error {
 			}
 		}()
 	}
-
-	defer func() {
-		if err == nil && removeRafsSnapshotID != "" {
-			if umountErr := o.fs.UmountByLabels(ctx, removeRafsSnapshotID, info.Labels); umountErr != nil {
-				log.G(ctx).WithError(umountErr).WithField("snapshot_id", removeRafsSnapshotID).Warn("failed to remove per-pod lower RAFS instance")
-			}
-		}
-	}()
 
 	if err = t.Commit(); err != nil {
 		return err

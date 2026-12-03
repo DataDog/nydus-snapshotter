@@ -514,3 +514,26 @@ func TestGetRegistryKeyChainFromProviders(t *testing.T) {
 		})
 	}
 }
+
+func TestForgetCredential(t *testing.T) {
+	oldStore, oldProvider := renewalStore, kubeletProvider
+	t.Cleanup(func() { renewalStore, kubeletProvider = oldStore, oldProvider })
+
+	const ref = "registry.example.com/team/app:v1"
+	kc := &PassKeyChain{Username: "u", Password: "p"}
+	renewalStore = newCredentialStore(time.Minute)
+	renewalStore.Add(ref, kc)
+	renewalStore.Add("registry.example.com/team/other:v1", kc)
+	expiresAt := time.Now().Add(time.Hour)
+	kubeletProvider = &KubeletProvider{cache: map[string]*kubeletCredential{
+		"registry.example.com/team/app:v1": {expiresAt: expiresAt},
+		"registry.example.com":             {expiresAt: expiresAt},
+	}}
+
+	ForgetCredential(ref)
+
+	assert.Nil(t, renewalStore.Get(ref))
+	assert.NotNil(t, renewalStore.Get("registry.example.com/team/other:v1"))
+	assert.NotContains(t, kubeletProvider.cache, "registry.example.com/team/app:v1")
+	assert.Contains(t, kubeletProvider.cache, "registry.example.com")
+}
