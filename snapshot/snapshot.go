@@ -790,7 +790,8 @@ func (o *snapshotter) workPath(id string) string {
 
 func (o *snapshotter) findIndexAlternativeLayer(ctx context.Context, key string) (string, snapshots.Info, error) {
 	return snapshot.IterateParentSnapshots(ctx, o.ms, key, func(_ string, i snapshots.Info) bool {
-		return o.fs.CheckIndexAlternative(ctx, i.Labels)
+		// Snapshots committed before the empty layer was excluded can still carry the label.
+		return !label.IsEmptyLayer(i.Labels) && o.fs.CheckIndexAlternative(ctx, i.Labels)
 	})
 }
 

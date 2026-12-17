@@ -224,3 +224,23 @@ func TestRafsInstanceIDFromLabels(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "snapshot-1", id)
 }
+
+func TestIsEmptyLayer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		labels map[string]string
+		want   bool
+	}{
+		{"diff ID", map[string]string{SnapshotDiffID: emptyLayerDiffID}, true},
+		{"gzip layer digest", map[string]string{CRILayerDigest: emptyGzipLayerDigest}, true},
+		{"other layer", map[string]string{
+			SnapshotDiffID: "sha256:6a1dc0ad756571077e337f46c136d5e9b78d25edb4754f3ea478851478241205",
+			CRILayerDigest: "sha256:e22f922e43375a2f22fc8c3cf7eeaa946c64f2c8c2fa7183fe8c5b7b3528e5d9",
+		}, false},
+		{"no labels", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsEmptyLayer(tc.labels))
+		})
+	}
+}

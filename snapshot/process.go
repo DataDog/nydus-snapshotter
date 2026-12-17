@@ -87,7 +87,8 @@ func chooseProcessor(ctx context.Context, logger *logrus.Entry,
 		case label.IsNydusDataLayer(labels):
 			logger.Debugf("found nydus data layer")
 			handler = skipHandler
-		case sn.fs.CheckIndexAlternative(ctx, labels):
+		// Many images start with the empty layer and share its snapshot: mark it with no image's alternative.
+		case !label.IsEmptyLayer(labels) && sn.fs.CheckIndexAlternative(ctx, labels):
 			logger.Debugf("found nydus alternative image in index")
 			commitLabels[label.NydusIndexAlternative] = "true"
 			handler = skipHandler
