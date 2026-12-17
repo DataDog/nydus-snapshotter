@@ -790,8 +790,10 @@ func (o *snapshotter) workPath(id string) string {
 
 func (o *snapshotter) findIndexAlternativeLayer(ctx context.Context, key string) (string, snapshots.Info, error) {
 	return snapshot.IterateParentSnapshots(ctx, o.ms, key, func(_ string, i snapshots.Info) bool {
+		// A shared parent's labels name the image that committed it, which may no longer run:
+		// trust the label set at commit time instead of querying the registry for that image.
 		// Snapshots committed before the empty layer was excluded can still carry the label.
-		return !label.IsEmptyLayer(i.Labels) && o.fs.CheckIndexAlternative(ctx, i.Labels)
+		return i.Labels[label.NydusIndexAlternative] == "true" && !label.IsEmptyLayer(i.Labels)
 	})
 }
 

@@ -65,4 +65,5 @@ func TestFindIndexAlternativeLayer(t *testing.T) {
 
 	_, _, err = s.findIndexAlternativeLayer(context.Background(), "oci-container")
 	require.ErrorIs(t, err, errdefs.ErrNotFound)
+	require.Zero(t, registryRequests.Load())
 }
