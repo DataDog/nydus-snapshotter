@@ -13,6 +13,7 @@ import (
 	"github.com/containerd/log"
 
 	"github.com/containerd/nydus-snapshotter/pkg/auth"
+	"github.com/containerd/nydus-snapshotter/pkg/daemon"
 	"github.com/containerd/nydus-snapshotter/pkg/daemon/types"
 	mgr "github.com/containerd/nydus-snapshotter/pkg/manager"
 )
@@ -23,17 +24,22 @@ import (
 // With referenced set, it renews only the RAFS instances that referenced returns.
 func startCredentialRenewal(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc) {
 	auth.InitCredentialStore(interval)
-	reconcileCredentials(ctx, managers, referenced)
+	applied := appliedCredentials{}
+	reconcileCredentials(ctx, managers, referenced, applied)
 
 	log.G(ctx).WithField("interval", interval).Info("credential renewal initialized")
-	go credentialRenewalLoop(ctx, interval, managers, referenced)
+	go credentialRenewalLoop(ctx, interval, managers, referenced, applied)
 }
 
 type referencedFunc func(context.Context) (map[string]struct{}, error)
 
+type appliedCredentials map[string]string
+
+type renewal struct{ before, after *auth.PassKeyChain }
+
 // credentialRenewalLoop is the background goroutine that periodically
 // reconciles and renews credentials.
-func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc) {
+func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc, applied appliedCredentials) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -42,7 +48,7 @@ func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			reconcileCredentials(ctx, managers, referenced)
+			reconcileCredentials(ctx, managers, referenced, applied)
 		}
 	}
 }
@@ -56,7 +62,7 @@ func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers
 // - entry not in store, live in RAFS: add + hot-reload (fusedev only)
 // - entry not in store, not live in RAFS: nothing
 // - entry in store, not live in RAFS: evict
-func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenced referencedFunc) {
+func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenced referencedFunc, applied appliedCredentials) {
 	live := make(map[string]struct{})
 	var renew map[string]struct{}
 	if referenced != nil {
@@ -66,6 +72,8 @@ func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenc
 		}
 	}
 
+	renewed := make(map[string]renewal)
+	seen := make(map[string]struct{})
 	for _, m := range managers {
 		for _, d := range m.ListDaemons() {
 			if d.State() != types.DaemonStateRunning {
@@ -81,21 +89,47 @@ func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenc
 				}
 
 				live[r.ImageID] = struct{}{}
+				instance := d.ID() + "/" + r.SnapshotID
+				seen[instance] = struct{}{}
 
-				old := auth.GetStoredCredential(r.ImageID)
-				log.L.WithField("ref", r.ImageID).Debug("renewing credential entry")
-				kc := auth.RenewCredential(r.ImageID)
-				if kc == nil || (old != nil && old.ToBase64() == kc.ToBase64()) {
-					continue
+				// Several instances can share a ref, so renew each ref once per tick.
+				rn, ok := renewed[r.ImageID]
+				if !ok {
+					log.L.WithField("ref", r.ImageID).Debug("renewing credential entry")
+					rn.before = auth.GetStoredCredential(r.ImageID)
+					rn.after = auth.RenewCredential(r.ImageID)
+					renewed[r.ImageID] = rn
 				}
-
-				if err := d.UpdateAuthConfig(r.SnapshotID, kc); err != nil {
-					log.G(ctx).WithError(err).WithField("daemon", d.ID()).
-						Warn("failed to hot-reload auth config")
+				if rn.after != nil {
+					reloadCredential(ctx, d, r.SnapshotID, instance, rn, applied)
 				}
 			}
 		}
 	}
 
+	for instance := range applied {
+		if _, ok := seen[instance]; !ok {
+			delete(applied, instance)
+		}
+	}
 	auth.EvictStaleCredentials(live)
+}
+
+func reloadCredential(ctx context.Context, d *daemon.Daemon, snapshotID, instance string, rn renewal, applied appliedCredentials) {
+	last, ok := applied[instance]
+	if !ok && rn.before != nil {
+		// The instance was mounted with the stored credential.
+		last = rn.before.ToBase64()
+	}
+	if last == rn.after.ToBase64() {
+		applied[instance] = last
+		return
+	}
+
+	if err := d.UpdateAuthConfig(snapshotID, rn.after); err != nil {
+		log.G(ctx).WithError(err).WithField("daemon", d.ID()).Warn("failed to hot-reload auth config")
+		applied[instance] = "" // retry on the next tick
+		return
+	}
+	applied[instance] = rn.after.ToBase64()
 }
