@@ -39,6 +39,7 @@ func NewManager(insecure bool) *Manager {
 
 // CheckIndexAlternative attempts to find a nydus alternative manifest
 // within an OCI index manifest for the specified manifest digest.
+// An error that wraps ErrNoNydusAlternative is final and cached; any other error is not cached.
 func (manager *Manager) CheckIndexAlternative(ctx context.Context, ref string, manifestDigest digest.Digest) (*ocispec.Descriptor, error) {
 	nydusDesc, err, _ := manager.sg.Do(manifestDigest.String(), func() (interface{}, error) {
 		// Try to get nydus metadata layer descriptor from LRU cache.
@@ -59,10 +60,10 @@ func (manager *Manager) CheckIndexAlternative(ctx context.Context, ref string, m
 		// No LRU cache found, try to detect nydus alternative in index manifest.
 		detector := newDetector(keyChain, manager.insecure)
 		metaLayer, err := detector.checkIndexAlternative(ctx, ref, manifestDigest)
-		if err != nil {
-			// Cache empty result to avoid repeated failures.
-			// The index manifest can't change as it would change its digest so checking once is enough
+		if errors.Is(err, ErrNoNydusAlternative) {
 			manager.cache.Add(manifestDigest, nil)
+		}
+		if err != nil {
 			return nil, errors.Wrap(err, "check index alternative")
 		}
 
@@ -72,11 +73,10 @@ func (manager *Manager) CheckIndexAlternative(ctx context.Context, ref string, m
 		return metaLayer, nil
 	})
 
-	logger := log.G(ctx).WithField("ref", ref).WithField("digest", manifestDigest.String())
-	if err == ErrNoNydusAlternative {
+	if errors.Is(err, ErrNoNydusAlternative) {
 		return nil, err
 	} else if err != nil {
-		logger.WithError(err).Warn("index detection failed")
+		log.G(ctx).WithField("ref", ref).WithField("digest", manifestDigest.String()).WithError(err).Warn("index detection failed")
 		return nil, err
 	}
 
