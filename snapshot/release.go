@@ -17,6 +17,7 @@ import (
 	"github.com/containerd/nydus-snapshotter/pkg/auth"
 	"github.com/containerd/nydus-snapshotter/pkg/errdefs"
 	"github.com/containerd/nydus-snapshotter/pkg/filesystem"
+	"github.com/containerd/nydus-snapshotter/pkg/label"
 	"github.com/containerd/nydus-snapshotter/pkg/rafs"
 )
 
@@ -37,15 +38,19 @@ func (o *snapshotter) referencedRafsInstances(ctx context.Context) (map[string]s
 		if info.Kind != snapshots.KindActive && info.Kind != snapshots.KindView {
 			return nil
 		}
-		s, err := storage.GetSnapshot(ctx, info.Name)
+		chain, err := snapshotChain(ctx, info.Name)
 		if err != nil {
-			return errors.Wrapf(err, "get snapshot %s", info.Name)
+			return err
 		}
-		// Matching every ancestor covers meta layers, Docker init layers and the OCI layers of
-		// index and referrer detection, without asking a registry.
-		for _, id := range append([]string{s.ID}, s.ParentIDs...) {
-			referenced[id] = struct{}{}
-			if key, err := filesystem.RafsInstanceID(id, info.Labels); err == nil {
+		// Ancestors without a RAFS label stay referenced: Docker init layers and the snapshots of
+		// tarfs, stargz and referrer detection.
+		mounted := mountedRafsSnapshot(chain)
+		for i, c := range chain {
+			if i != mounted && isRafsSnapshot(c.labels) {
+				continue
+			}
+			referenced[c.id] = struct{}{}
+			if key, err := filesystem.RafsInstanceID(c.id, info.Labels); err == nil {
 				referenced[key] = struct{}{}
 			}
 		}
@@ -56,6 +61,43 @@ func (o *snapshotter) referencedRafsInstances(ctx context.Context) (map[string]s
 		return referenced, nil
 	}
 	return referenced, err
+}
+
+type chainSnapshot struct {
+	id     string
+	labels map[string]string
+}
+
+func snapshotChain(ctx context.Context, key string) ([]chainSnapshot, error) {
+	var chain []chainSnapshot
+	for key != "" {
+		id, info, _, err := storage.GetInfo(ctx, key)
+		if err != nil {
+			return nil, errors.Wrapf(err, "get snapshot %s", key)
+		}
+		chain = append(chain, chainSnapshot{id: id, labels: info.Labels})
+		key = info.Parent
+	}
+	return chain, nil
+}
+
+func isRafsSnapshot(labels map[string]string) bool {
+	return label.IsNydusMetaLayer(labels) || labels[label.NydusIndexAlternative] == "true"
+}
+
+func mountedRafsSnapshot(chain []chainSnapshot) int {
+	// Must select the snapshot that Prepare and Mounts mount: findMetaLayer, then findIndexAlternativeLayer.
+	for i, c := range chain {
+		if label.IsNydusMetaLayer(c.labels) {
+			return i
+		}
+	}
+	for i, c := range chain {
+		if c.labels[label.NydusIndexAlternative] == "true" && !label.IsEmptyLayer(c.labels) {
+			return i
+		}
+	}
+	return -1
 }
 
 // releaseUnreferencedInstances unmounts the RAFS instances selected by release that no active or

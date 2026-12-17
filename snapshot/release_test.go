@@ -143,3 +143,25 @@ func TestReferencedRafsInstancesWithoutSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, referenced)
 }
+
+func TestReferencedRafsInstancesSkipsRafsOfOtherImages(t *testing.T) {
+	s := newReleaseTestSnapshotter(t)
+	alternative := map[string]string{label.NydusIndexAlternative: "true"}
+	emptyLayer := commitTestSnapshot(t, s, "empty", "", map[string]string{
+		label.NydusIndexAlternative: "true",
+		label.SnapshotDiffID:        "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+	})
+	baseTop := commitTestSnapshot(t, s, "base-top", "empty", alternative)
+	derivedTop := commitTestSnapshot(t, s, "derived-top", "base-top", alternative)
+	ociTop := commitTestSnapshot(t, s, "oci-top", "empty", nil)
+
+	createTestSnapshot(t, s, snapshots.KindActive, "derived-container", "derived-top", nil)
+	createTestSnapshot(t, s, snapshots.KindActive, "oci-container", "oci-top", nil)
+
+	referenced, err := s.referencedRafsInstances(context.Background())
+	require.NoError(t, err)
+	assert.Contains(t, referenced, derivedTop)
+	assert.Contains(t, referenced, ociTop)
+	assert.NotContains(t, referenced, baseTop)
+	assert.NotContains(t, referenced, emptyLayer)
+}
