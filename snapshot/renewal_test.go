@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	dockerconfig "github.com/docker/cli/cli/config"
 	"github.com/stretchr/testify/require"
 
 	"github.com/containerd/nydus-snapshotter/config"
@@ -113,7 +114,9 @@ func writeDockerAuth(t *testing.T, dir, host, password string) string {
 
 func TestReconcileCredentialsReloadsEveryInstanceOfARef(t *testing.T) {
 	dockerDir := t.TempDir()
-	t.Setenv("DOCKER_CONFIG", dockerDir)
+	previousDir := dockerconfig.Dir()
+	dockerconfig.SetDir(dockerDir)
+	t.Cleanup(func() { dockerconfig.SetDir(previousDir) })
 	const ref = "registry.example.com/app@sha256:3eb5434eb0dd90e41442ac25e37d3bfe8da62bef7a88bbe0484276d4b43a2ddd"
 	first := writeDockerAuth(t, dockerDir, "registry.example.com", "first")
 
