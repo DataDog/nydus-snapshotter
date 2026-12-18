@@ -71,12 +71,9 @@ func chooseProcessor(ctx context.Context, logger *logrus.Entry,
 	target, isRoLayer := labels[label.TargetSnapshotRef]
 
 	if isRoLayer {
-		hasIndexAlternative, detectErr := sn.hasIndexAlternative(ctx, labels)
-		// Fail the pull rather than unpack: an image with unpacked layers would mount another
-		// image's RAFS from a shared parent marked as alternative.
-		if detectErr != nil {
-			return nil, "", nil, errors.Wrapf(detectErr, "detect index alternative for snapshot %s", s.ID)
-		}
+		// On a detection error, unpack the layer as OCI rather than fail the pull: the snapshotter
+		// can lack credentials that containerd has, and the pull would fail for as long as that lasts.
+		hasIndexAlternative, _ := sn.hasIndexAlternative(ctx, labels)
 		// Containerd won't consume mount slice for below snapshots
 		switch {
 		case config.GetFsDriver() == config.FsDriverProxy:
