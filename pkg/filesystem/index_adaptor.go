@@ -13,7 +13,7 @@ import (
 
 	snpkg "github.com/containerd/containerd/v2/pkg/snapshotters"
 	"github.com/containerd/log"
-	"github.com/containerd/nydus-snapshotter/pkg/label"
+	"github.com/containerd/nydus-snapshotter/pkg/index"
 	"github.com/opencontainers/go-digest"
 	"github.com/pkg/errors"
 )
@@ -22,38 +22,29 @@ func (fs *Filesystem) IndexDetectEnabled() bool {
 	return fs.indexMgr != nil
 }
 
-// CheckIndexAlternative attempts to find a nydus alternative manifest in the original OCI index manifest
-func (fs *Filesystem) CheckIndexAlternative(ctx context.Context, labels map[string]string) bool {
+// CheckIndexAlternative reports whether the image in labels has a nydus alternative in its OCI index.
+// An error means the registry could not answer: the caller must not treat it as "no alternative".
+func (fs *Filesystem) CheckIndexAlternative(ctx context.Context, labels map[string]string) (bool, error) {
 	if !fs.IndexDetectEnabled() {
-		return false
+		return false, nil
 	}
 
 	ref, ok := labels[snpkg.TargetRefLabel]
 	if !ok {
-		return false
+		return false, nil
 	}
 
 	manifestDigest := digest.Digest(labels[snpkg.TargetManifestDigestLabel])
-	if manifestDigest.Validate() != nil {
-		return false
+	if validDigest := manifestDigest.Validate() == nil; !validDigest {
+		return false, nil
 	}
 
-	logger := log.G(ctx).WithField("ref", ref).WithField("digest", manifestDigest.String())
-	logger.Debug("attempting index-based nydus detection")
-
-	// Early exit if the labels explicitly indicate the presence of a nydus index alternative
-	hasIndexAlternative, ok := labels[label.NydusIndexAlternative]
-	if ok && hasIndexAlternative == "true" {
-		logger.Debug("detected nydus alternative via label")
-		return true
+	log.G(ctx).WithField("ref", ref).WithField("digest", manifestDigest.String()).Debug("attempting index-based nydus detection")
+	_, err := fs.indexMgr.CheckIndexAlternative(ctx, ref, manifestDigest)
+	if errors.Is(err, index.ErrNoNydusAlternative) {
+		return false, nil
 	}
-
-	if _, err := fs.indexMgr.CheckIndexAlternative(ctx, ref, manifestDigest); err != nil {
-		return false
-	}
-	logger.Debug("detected nydus alternative via index manifest")
-
-	return true
+	return err == nil, err
 }
 
 // TryFetchMetadataFromIndex attempts to fetch metadata from the nydus index alternative

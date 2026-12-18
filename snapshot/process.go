@@ -71,6 +71,12 @@ func chooseProcessor(ctx context.Context, logger *logrus.Entry,
 	target, isRoLayer := labels[label.TargetSnapshotRef]
 
 	if isRoLayer {
+		hasIndexAlternative, detectErr := sn.hasIndexAlternative(ctx, labels)
+		// Fail the pull rather than unpack: an image with unpacked layers would mount another
+		// image's RAFS from a shared parent marked as alternative.
+		if detectErr != nil {
+			return nil, "", nil, errors.Wrapf(detectErr, "detect index alternative for snapshot %s", s.ID)
+		}
 		// Containerd won't consume mount slice for below snapshots
 		switch {
 		case config.GetFsDriver() == config.FsDriverProxy:
@@ -87,7 +93,7 @@ func chooseProcessor(ctx context.Context, logger *logrus.Entry,
 		case label.IsNydusDataLayer(labels):
 			logger.Debugf("found nydus data layer")
 			handler = skipHandler
-		case sn.fs.CheckIndexAlternative(ctx, labels):
+		case hasIndexAlternative:
 			logger.Debugf("found nydus alternative image in index")
 			commitLabels[label.NydusIndexAlternative] = "true"
 			handler = skipHandler
@@ -200,6 +206,17 @@ func chooseProcessor(ctx context.Context, logger *logrus.Entry,
 	}
 
 	return handler, target, commitLabels, err
+}
+
+func (o *snapshotter) hasIndexAlternative(ctx context.Context, labels map[string]string) (bool, error) {
+	if config.GetFsDriver() == config.FsDriverProxy || label.IsNydusMetaLayer(labels) || label.IsNydusDataLayer(labels) {
+		return false, nil
+	}
+	// Many images start with the empty layer and share its snapshot: mark it with no image's alternative.
+	if label.IsEmptyLayer(labels) {
+		return false, nil
+	}
+	return o.fs.CheckIndexAlternative(ctx, labels)
 }
 
 // remoteSnapshotLabels preserves image metadata while taking remap IDs only

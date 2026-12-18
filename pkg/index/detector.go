@@ -67,7 +67,7 @@ func (d *detector) checkIndexAlternative(ctx context.Context, ref string, manife
 			return nil, errors.Wrap(err, "read index manifest")
 		}
 		if err := json.Unmarshal(bytes, &index); err != nil {
-			return nil, errors.Wrap(err, "unmarshal index manifest")
+			return nil, fmt.Errorf("unmarshal index manifest: %w: %w", ErrNoNydusAlternative, err)
 		}
 
 		nydusDesc, err := d.findNydusManifestInIndex(index, manifestDigest)
@@ -90,11 +90,11 @@ func (d *detector) checkIndexAlternative(ctx context.Context, ref string, manife
 			return nil, errors.Wrap(err, "unmarshal manifest")
 		}
 		if len(manifest.Layers) < 1 {
-			return nil, fmt.Errorf("invalid manifest")
+			return nil, fmt.Errorf("invalid manifest: %w", ErrNoNydusAlternative)
 		}
 		metaLayer := manifest.Layers[len(manifest.Layers)-1]
 		if !label.IsNydusMetaLayer(metaLayer.Annotations) {
-			return nil, fmt.Errorf("invalid nydus manifest")
+			return nil, fmt.Errorf("invalid nydus manifest: %w", ErrNoNydusAlternative)
 		}
 
 		return &metaLayer, nil
@@ -119,7 +119,7 @@ func (d *detector) findNydusManifestInIndex(index ocispec.Index, originalDigest 
 		}
 	}
 	if originalDesc == nil {
-		return nil, fmt.Errorf("original manifest %s not found in index", originalDigest)
+		return nil, fmt.Errorf("original manifest %s not found in index: %w", originalDigest, ErrNoNydusAlternative)
 	}
 
 	pMatcher := platforms.NewMatcher(*originalDesc.Platform)
@@ -130,7 +130,7 @@ func (d *detector) findNydusManifestInIndex(index ocispec.Index, originalDigest 
 		}
 	}
 
-	return nil, fmt.Errorf("no nydus alternative found in index for %s", originalDigest)
+	return nil, fmt.Errorf("no nydus alternative found in index for %s: %w", originalDigest, ErrNoNydusAlternative)
 }
 
 // hasNydusFeatures checks if the platform descriptor contains nydus features.

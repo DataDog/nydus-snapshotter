@@ -70,6 +70,9 @@ const (
 	// An alternative nydus index manifest exists in the original OCI index manifest for this snapshot
 	NydusIndexAlternative = "containerd.io/snapshot/nydus-index-alternative"
 
+	// The uncompressed digest of the layer, set by containerd 2.3 and later during unpack.
+	SnapshotDiffID = "containerd.io/snapshot/diff-id"
+
 	SnapshotUIDMapping = snapshots.LabelSnapshotUIDMapping
 
 	SnapshotGIDMapping = snapshots.LabelSnapshotGIDMapping
@@ -169,6 +172,16 @@ func RafsInstanceIDFromLabels(snapshotID string, labels map[string]string) (stri
 	}
 
 	return RafsInstanceID(snapshotID, idMapping), nil
+}
+
+const (
+	emptyLayerDiffID     = "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+	emptyGzipLayerDigest = "sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1"
+)
+
+// IsEmptyLayer reports whether labels describe a layer whose content is an empty tar archive.
+func IsEmptyLayer(labels map[string]string) bool {
+	return labels[SnapshotDiffID] == emptyLayerDiffID || labels[CRILayerDigest] == emptyGzipLayerDigest
 }
 
 func IsNydusDataLayer(labels map[string]string) bool {
