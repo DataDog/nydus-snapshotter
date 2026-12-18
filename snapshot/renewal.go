@@ -13,7 +13,6 @@ import (
 	"github.com/containerd/log"
 
 	"github.com/containerd/nydus-snapshotter/pkg/auth"
-	"github.com/containerd/nydus-snapshotter/pkg/daemon"
 	"github.com/containerd/nydus-snapshotter/pkg/daemon/types"
 	mgr "github.com/containerd/nydus-snapshotter/pkg/manager"
 )
@@ -93,8 +92,20 @@ func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenc
 					rn.after = auth.RenewCredential(r.ImageID)
 					renewed[r.ImageID] = rn
 				}
-				if credential, ok := reloadCredential(ctx, d, r.SnapshotID, applied, rn); ok {
-					held[r.SnapshotID] = credential
+				last, known := applied[r.SnapshotID]
+				if !known && rn.before != nil {
+					// The instance was mounted with the stored credential.
+					last, known = rn.before.ToBase64(), true
+				}
+				if rn.after != nil && last != rn.after.ToBase64() {
+					last, known = rn.after.ToBase64(), true
+					if err := d.UpdateAuthConfig(r.SnapshotID, rn.after); err != nil {
+						log.G(ctx).WithError(err).WithField("daemon", d.ID()).Warn("failed to hot-reload auth config")
+						last = "" // retry on the next tick
+					}
+				}
+				if known {
+					held[r.SnapshotID] = last
 				}
 			}
 		}
@@ -102,21 +113,4 @@ func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenc
 
 	auth.EvictStaleCredentials(renewed)
 	return held
-}
-
-func reloadCredential(ctx context.Context, d *daemon.Daemon, snapshotID string, applied map[string]string, rn renewal) (string, bool) {
-	last, known := applied[snapshotID]
-	if !known && rn.before != nil {
-		// The instance was mounted with the stored credential.
-		last, known = rn.before.ToBase64(), true
-	}
-	if rn.after == nil || last == rn.after.ToBase64() {
-		return last, known
-	}
-
-	if err := d.UpdateAuthConfig(snapshotID, rn.after); err != nil {
-		log.G(ctx).WithError(err).WithField("daemon", d.ID()).Warn("failed to hot-reload auth config")
-		return "", true // retry on the next tick
-	}
-	return rn.after.ToBase64(), true
 }
