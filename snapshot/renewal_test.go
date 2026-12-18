@@ -134,13 +134,12 @@ func TestReconcileCredentialsReloadsEveryInstanceOfARef(t *testing.T) {
 	instanceB := startFakeNydusd(t, m, "daemon-b", ref)
 
 	auth.InitCredentialStore(time.Minute)
-	applied := appliedCredentials{}
-	reconcileCredentials(t.Context(), []*mgr.Manager{m}, nil, applied)
+	applied := reconcileCredentials(t.Context(), []*mgr.Manager{m}, nil, nil)
 	require.Equal(t, []string{first}, instanceA.pushed())
 	require.Equal(t, []string{first}, instanceB.pushed())
 
 	second := writeDockerAuth(t, dockerDir, "registry.example.com", "second")
-	reconcileCredentials(t.Context(), []*mgr.Manager{m}, nil, applied)
+	applied = reconcileCredentials(t.Context(), []*mgr.Manager{m}, nil, applied)
 	require.Equal(t, []string{first, second}, instanceA.pushed())
 	require.Equal(t, []string{first, second}, instanceB.pushed())
 

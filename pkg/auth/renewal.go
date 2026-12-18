@@ -73,7 +73,7 @@ func RenewCredential(ref string) *PassKeyChain {
 // the store on the first layer fetch, but the RAFS entry is only created
 // later when the mount completes. Evicting here would cause redundant
 // provider lookups for every remaining layer fetch in the pull.
-func EvictStaleCredentials(liveRefs map[string]struct{}) {
+func EvictStaleCredentials[V any](liveRefs map[string]V) {
 	if renewalStore == nil {
 		return
 	}
