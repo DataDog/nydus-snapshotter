@@ -23,17 +23,19 @@ import (
 // With referenced set, it renews only the RAFS instances that referenced returns.
 func startCredentialRenewal(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc) {
 	auth.InitCredentialStore(interval)
-	reconcileCredentials(ctx, managers, referenced)
+	applied := reconcileCredentials(ctx, managers, referenced, nil)
 
 	log.G(ctx).WithField("interval", interval).Info("credential renewal initialized")
-	go credentialRenewalLoop(ctx, interval, managers, referenced)
+	go credentialRenewalLoop(ctx, interval, managers, referenced, applied)
 }
 
 type referencedFunc func(context.Context) (map[string]struct{}, error)
 
+type renewal struct{ before, after *auth.PassKeyChain }
+
 // credentialRenewalLoop is the background goroutine that periodically
 // reconciles and renews credentials.
-func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc) {
+func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers []*mgr.Manager, referenced referencedFunc, applied map[string]string) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -42,7 +44,7 @@ func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			reconcileCredentials(ctx, managers, referenced)
+			applied = reconcileCredentials(ctx, managers, referenced, applied)
 		}
 	}
 }
@@ -56,8 +58,8 @@ func credentialRenewalLoop(ctx context.Context, interval time.Duration, managers
 // - entry not in store, live in RAFS: add + hot-reload (fusedev only)
 // - entry not in store, not live in RAFS: nothing
 // - entry in store, not live in RAFS: evict
-func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenced referencedFunc) {
-	live := make(map[string]struct{})
+// It returns the credential each live instance holds, keyed by snapshot ID, for the next call.
+func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenced referencedFunc, applied map[string]string) map[string]string {
 	var renew map[string]struct{}
 	if referenced != nil {
 		var err error
@@ -66,6 +68,8 @@ func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenc
 		}
 	}
 
+	renewed := make(map[string]renewal)
+	held := make(map[string]string)
 	for _, m := range managers {
 		for _, d := range m.ListDaemons() {
 			if d.State() != types.DaemonStateRunning {
@@ -80,22 +84,33 @@ func reconcileCredentials(ctx context.Context, managers []*mgr.Manager, referenc
 					continue
 				}
 
-				live[r.ImageID] = struct{}{}
-
-				old := auth.GetStoredCredential(r.ImageID)
-				log.L.WithField("ref", r.ImageID).Debug("renewing credential entry")
-				kc := auth.RenewCredential(r.ImageID)
-				if kc == nil || (old != nil && old.ToBase64() == kc.ToBase64()) {
-					continue
+				// Several instances can share a ref, so renew each ref once per tick.
+				rn, ok := renewed[r.ImageID]
+				if !ok {
+					log.L.WithField("ref", r.ImageID).Debug("renewing credential entry")
+					rn.before = auth.GetStoredCredential(r.ImageID)
+					rn.after = auth.RenewCredential(r.ImageID)
+					renewed[r.ImageID] = rn
 				}
-
-				if err := d.UpdateAuthConfig(r.SnapshotID, kc); err != nil {
-					log.G(ctx).WithError(err).WithField("daemon", d.ID()).
-						Warn("failed to hot-reload auth config")
+				last, known := applied[r.SnapshotID]
+				if !known && rn.before != nil {
+					// The instance was mounted with the stored credential.
+					last, known = rn.before.ToBase64(), true
+				}
+				if rn.after != nil && last != rn.after.ToBase64() {
+					last, known = rn.after.ToBase64(), true
+					if err := d.UpdateAuthConfig(r.SnapshotID, rn.after); err != nil {
+						log.G(ctx).WithError(err).WithField("daemon", d.ID()).Warn("failed to hot-reload auth config")
+						last = "" // retry on the next tick
+					}
+				}
+				if known {
+					held[r.SnapshotID] = last
 				}
 			}
 		}
 	}
 
-	auth.EvictStaleCredentials(live)
+	auth.EvictStaleCredentials(renewed)
+	return held
 }
