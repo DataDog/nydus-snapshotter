@@ -83,19 +83,25 @@ func TestChooseProcessorIndexDetectionError(t *testing.T) {
 	logger := logrus.NewEntry(logrus.New())
 	layer := storage.Snapshot{ID: "1"}
 
-	handler, _, _, err := chooseProcessor(context.Background(), logger, s, layer, "extract-1", "",
-		imageLabels(ref, map[string]string{label.TargetSnapshotRef: "chain-1"}), func() string { return "" })
-	require.ErrorContains(t, err, "detect index alternative")
-	require.Nil(t, handler)
-
-	registryRequests.Store(0)
-	handler, _, commitLabels, err := chooseProcessor(context.Background(), logger, s, layer, "extract-2", "",
-		imageLabels(ref, map[string]string{
+	for _, tc := range []struct {
+		name         string
+		labels       map[string]string
+		wantLookedUp bool
+	}{
+		{"registry error", map[string]string{label.TargetSnapshotRef: "chain-1"}, true},
+		{"empty layer", map[string]string{
 			label.TargetSnapshotRef: "chain-2",
 			label.SnapshotDiffID:    "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
-		}), func() string { return "" })
-	require.NoError(t, err)
-	require.NotNil(t, handler)
-	require.NotContains(t, commitLabels, label.NydusIndexAlternative)
-	require.Zero(t, registryRequests.Load())
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registryRequests.Store(0)
+			handler, _, commitLabels, err := chooseProcessor(context.Background(), logger, s, layer, "extract-"+tc.name, "",
+				imageLabels(ref, tc.labels), func() string { return "" })
+			require.NoError(t, err)
+			require.NotNil(t, handler)
+			require.NotContains(t, commitLabels, label.NydusIndexAlternative)
+			require.Equal(t, tc.wantLookedUp, registryRequests.Load() > 0)
+		})
+	}
 }

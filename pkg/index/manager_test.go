@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -128,15 +129,23 @@ func (r *fakeRegistry) serve(w http.ResponseWriter, req *http.Request) {
 }
 
 func TestCheckIndexAlternativeRegistry(t *testing.T) {
-	t.Run("transient error is not cached", func(t *testing.T) {
+	t.Run("transient error is cached for a minute", func(t *testing.T) {
 		registry := newFakeRegistry(t, true)
 		registry.failHeads.Store(1)
 		manager := NewManager(true)
+		now := time.Now()
+		manager.now = func() time.Time { return now }
 
 		_, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ErrNoNydusAlternative)
+		requests := registry.requests.Load()
 
+		_, err = manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
+		require.Error(t, err)
+		require.Equal(t, requests, registry.requests.Load())
+
+		now = now.Add(transientFailureTTL)
 		desc, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
 		require.NoError(t, err)
 		require.Equal(t, digest.FromString("bootstrap"), desc.Digest)
