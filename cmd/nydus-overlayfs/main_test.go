@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func TestLongestCommonPrefix(t *testing.T) {
@@ -215,6 +216,72 @@ func TestParseArgs(t *testing.T) {
 			assert.Equal(t, tc.expectedType, margs.fsType)
 			assert.Equal(t, tc.expectedTarget, margs.target)
 			assert.Equal(t, tc.expectedOptions, margs.options)
+		})
+	}
+}
+
+func TestParseOptions(t *testing.T) {
+	tests := []struct {
+		name          string
+		options       []string
+		expectedFlags int
+		expectedData  string
+	}{
+		{
+			name:          "containerd default runc options clear flags",
+			options:       []string{"lowerdir=/a", "upperdir=/b", "workdir=/c", "dev", "suid", "exec", "rw"},
+			expectedFlags: 0,
+			expectedData:  "lowerdir=/a,upperdir=/b,workdir=/c",
+		},
+		{
+			name:          "negative flags set corresponding bits",
+			options:       []string{"nodev", "nosuid", "noexec", "ro"},
+			expectedFlags: unix.MS_NODEV | unix.MS_NOSUID | unix.MS_NOEXEC | unix.MS_RDONLY,
+			expectedData:  "",
+		},
+		{
+			name:          "suid clears prior nosuid",
+			options:       []string{"nosuid", "suid"},
+			expectedFlags: 0,
+			expectedData:  "",
+		},
+		{
+			name:          "nosuid overrides prior suid",
+			options:       []string{"suid", "nosuid"},
+			expectedFlags: unix.MS_NOSUID,
+			expectedData:  "",
+		},
+		{
+			name:          "rw clears prior ro",
+			options:       []string{"ro", "rw"},
+			expectedFlags: 0,
+			expectedData:  "",
+		},
+		{
+			name:          "ro overrides prior rw",
+			options:       []string{"rw", "ro"},
+			expectedFlags: unix.MS_RDONLY,
+			expectedData:  "",
+		},
+		{
+			name:          "all remaining clear options clear their matching flag",
+			options:       []string{"sync", "async", "noatime", "atime", "nodiratime", "diratime", "mand", "nomand", "relatime", "norelatime", "strictatime", "nostrictatime"},
+			expectedFlags: 0,
+			expectedData:  "",
+		},
+		{
+			name:          "passthrough data options preserved alongside flags",
+			options:       []string{"lowerdir=/a", "nosuid", "volatile", "suid", "relatime"},
+			expectedFlags: unix.MS_RELATIME,
+			expectedData:  "lowerdir=/a,volatile",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			flags, data := parseOptions(tc.options)
+			assert.Equal(t, tc.expectedFlags, flags)
+			assert.Equal(t, tc.expectedData, data)
 		})
 	}
 }

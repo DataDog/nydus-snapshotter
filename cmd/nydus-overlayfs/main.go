@@ -66,32 +66,35 @@ func parseArgs(args []string) (*mountArgs, error) {
 }
 
 func parseOptions(options []string) (int, string) {
-	flagsTable := map[string]int{
-		"async":         unix.MS_SYNCHRONOUS,
-		"atime":         unix.MS_NOATIME,
-		"bind":          unix.MS_BIND,
-		"defaults":      0,
-		"dev":           unix.MS_NODEV,
-		"diratime":      unix.MS_NODIRATIME,
-		"dirsync":       unix.MS_DIRSYNC,
-		"exec":          unix.MS_NOEXEC,
-		"mand":          unix.MS_MANDLOCK,
-		"noatime":       unix.MS_NOATIME,
-		"nodev":         unix.MS_NODEV,
-		"nodiratime":    unix.MS_NODIRATIME,
-		"noexec":        unix.MS_NOEXEC,
-		"nomand":        unix.MS_MANDLOCK,
-		"norelatime":    unix.MS_RELATIME,
-		"nostrictatime": unix.MS_STRICTATIME,
-		"nosuid":        unix.MS_NOSUID,
-		"rbind":         unix.MS_BIND | unix.MS_REC,
-		"relatime":      unix.MS_RELATIME,
-		"remount":       unix.MS_REMOUNT,
-		"ro":            unix.MS_RDONLY,
-		"rw":            unix.MS_RDONLY,
-		"strictatime":   unix.MS_STRICTATIME,
-		"suid":          unix.MS_NOSUID,
-		"sync":          unix.MS_SYNCHRONOUS,
+	flagsTable := map[string]struct {
+		clear bool
+		flag  int
+	}{
+		"async":         {true, unix.MS_SYNCHRONOUS},
+		"atime":         {true, unix.MS_NOATIME},
+		"bind":          {false, unix.MS_BIND},
+		"defaults":      {false, 0},
+		"dev":           {true, unix.MS_NODEV},
+		"diratime":      {true, unix.MS_NODIRATIME},
+		"dirsync":       {false, unix.MS_DIRSYNC},
+		"exec":          {true, unix.MS_NOEXEC},
+		"mand":          {false, unix.MS_MANDLOCK},
+		"noatime":       {false, unix.MS_NOATIME},
+		"nodev":         {false, unix.MS_NODEV},
+		"nodiratime":    {false, unix.MS_NODIRATIME},
+		"noexec":        {false, unix.MS_NOEXEC},
+		"nomand":        {true, unix.MS_MANDLOCK},
+		"norelatime":    {true, unix.MS_RELATIME},
+		"nostrictatime": {true, unix.MS_STRICTATIME},
+		"nosuid":        {false, unix.MS_NOSUID},
+		"rbind":         {false, unix.MS_BIND | unix.MS_REC},
+		"relatime":      {false, unix.MS_RELATIME},
+		"remount":       {false, unix.MS_REMOUNT},
+		"ro":            {false, unix.MS_RDONLY},
+		"rw":            {true, unix.MS_RDONLY},
+		"strictatime":   {false, unix.MS_STRICTATIME},
+		"suid":          {true, unix.MS_NOSUID},
+		"sync":          {false, unix.MS_SYNCHRONOUS},
 	}
 
 	var (
@@ -100,7 +103,11 @@ func parseOptions(options []string) (int, string) {
 	)
 	for _, o := range options {
 		if f, exist := flagsTable[o]; exist {
-			flags |= f
+			if f.clear {
+				flags &^= f.flag
+			} else {
+				flags |= f.flag
+			}
 		} else {
 			data = append(data, o)
 		}
