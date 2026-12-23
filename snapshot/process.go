@@ -18,6 +18,8 @@ import (
 	"github.com/containerd/containerd/v2/core/snapshots/storage"
 	snpkg "github.com/containerd/containerd/v2/pkg/snapshotters"
 	"github.com/containerd/nydus-snapshotter/config"
+	"github.com/containerd/nydus-snapshotter/pkg/errdefs"
+	"github.com/containerd/nydus-snapshotter/pkg/index"
 	"github.com/containerd/nydus-snapshotter/pkg/label"
 	"github.com/containerd/nydus-snapshotter/pkg/snapshot"
 )
@@ -71,9 +73,13 @@ func chooseProcessor(ctx context.Context, logger *logrus.Entry,
 	target, isRoLayer := labels[label.TargetSnapshotRef]
 
 	if isRoLayer {
-		// On a detection error, unpack the layer as OCI rather than fail the pull: the snapshotter
-		// can lack credentials that containerd has, and the pull would fail for as long as that lasts.
-		hasIndexAlternative, _ := sn.hasIndexAlternative(ctx, labels)
+		hasIndexAlternative, detectErr := sn.hasIndexAlternative(ctx, labels)
+		if detectErr != nil {
+			if err := sn.tolerateDetectionError(ctx, parent, detectErr); err != nil {
+				return nil, "", nil, errors.Wrapf(err, "detect index alternative for snapshot %s", s.ID)
+			}
+			logger.WithError(detectErr).Debug("unpack layer as OCI after index detection retry window")
+		}
 		// Containerd won't consume mount slice for below snapshots
 		switch {
 		case config.GetFsDriver() == config.FsDriverProxy:
@@ -214,6 +220,23 @@ func (o *snapshotter) hasIndexAlternative(ctx context.Context, labels map[string
 		return false, nil
 	}
 	return o.fs.CheckIndexAlternative(ctx, labels)
+}
+
+func (o *snapshotter) tolerateDetectionError(ctx context.Context, parent string, detectErr error) error {
+	// Fail the pull while the registry may still answer. After the retry window, unpack as OCI:
+	// the snapshotter can lack credentials that containerd has.
+	if !errors.Is(detectErr, index.ErrDetectionUnavailable) {
+		return detectErr
+	}
+	// Unpacking on top of a parent committed empty by a merged image would mount that image's RAFS.
+	id, _, err := o.findIndexAlternativeLayer(ctx, parent)
+	if errors.Is(err, errdefs.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return errors.Wrap(err, "find index alternative parent")
+	}
+	return errors.Wrapf(detectErr, "parent snapshot %s is a nydus index alternative", id)
 }
 
 // remoteSnapshotLabels preserves image metadata while taking remap IDs only
