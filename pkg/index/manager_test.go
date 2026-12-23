@@ -9,6 +9,7 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -129,7 +130,25 @@ func (r *fakeRegistry) serve(w http.ResponseWriter, req *http.Request) {
 }
 
 func TestCheckIndexAlternativeRegistry(t *testing.T) {
-	t.Run("transient error is cached for a minute", func(t *testing.T) {
+	t.Run("transient errors query the registry within the window", func(t *testing.T) {
+		registry := newFakeRegistry(t, true)
+		registry.failHeads.Store(math.MaxInt32)
+		manager := NewManager(true)
+		now := time.Now()
+		manager.now = func() time.Time { return now }
+
+		for range 3 {
+			requests := registry.requests.Load()
+			_, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, ErrNoNydusAlternative)
+			require.NotErrorIs(t, err, ErrDetectionUnavailable)
+			require.Greater(t, registry.requests.Load(), requests)
+			now = now.Add(retryWindow / 4)
+		}
+	})
+
+	t.Run("success within the window clears the failure", func(t *testing.T) {
 		registry := newFakeRegistry(t, true)
 		registry.failHeads.Store(1)
 		manager := NewManager(true)
@@ -138,14 +157,45 @@ func TestCheckIndexAlternativeRegistry(t *testing.T) {
 
 		_, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
 		require.Error(t, err)
-		require.NotErrorIs(t, err, ErrNoNydusAlternative)
+
+		now = now.Add(retryWindow / 2)
+		desc, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
+		require.NoError(t, err)
+		require.Equal(t, digest.FromString("bootstrap"), desc.Digest)
+
 		requests := registry.requests.Load()
-
-		_, err = manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
-		require.Error(t, err)
+		now = now.Add(retryWindow)
+		desc, err = manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
+		require.NoError(t, err)
+		require.Equal(t, digest.FromString("bootstrap"), desc.Digest)
 		require.Equal(t, requests, registry.requests.Load())
+	})
 
-		now = now.Add(transientFailureTTL)
+	t.Run("window expires from the first failure", func(t *testing.T) {
+		registry := newFakeRegistry(t, true)
+		registry.failHeads.Store(math.MaxInt32)
+		manager := NewManager(true)
+		start := time.Now()
+		now := start
+		manager.now = func() time.Time { return now }
+
+		for _, elapsed := range []time.Duration{0, retryWindow / 2, retryWindow - time.Second} {
+			now = start.Add(elapsed)
+			_, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, ErrDetectionUnavailable, "elapsed %s", elapsed)
+		}
+
+		for _, elapsed := range []time.Duration{retryWindow, 2 * retryWindow} {
+			now = start.Add(elapsed)
+			requests := registry.requests.Load()
+			_, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
+			require.ErrorIs(t, err, ErrDetectionUnavailable, "elapsed %s", elapsed)
+			require.NotErrorIs(t, err, ErrNoNydusAlternative)
+			require.Greater(t, registry.requests.Load(), requests)
+		}
+
+		registry.failHeads.Store(0)
 		desc, err := manager.CheckIndexAlternative(context.Background(), registry.ref(), registry.manifestDig)
 		require.NoError(t, err)
 		require.Equal(t, digest.FromString("bootstrap"), desc.Digest)
