@@ -8,6 +8,7 @@ package index
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/containerd/log"
@@ -22,7 +23,10 @@ import (
 
 var ErrNoNydusAlternative = errors.New("no alternative nydus descriptor found in index")
 
-const transientFailureTTL = time.Minute
+// ErrDetectionUnavailable wraps the registry error once the first failure to detect the manifest is older than a minute.
+var ErrDetectionUnavailable = errors.New("index detection unavailable")
+
+const retryWindow = time.Minute
 
 type Manager struct {
 	insecure bool
@@ -32,8 +36,8 @@ type Manager struct {
 }
 
 type transientFailure struct {
-	err   error
-	until time.Time
+	since         time.Time
+	expiredWarned bool
 }
 
 func NewManager(insecure bool) *Manager {
@@ -49,19 +53,17 @@ func NewManager(insecure bool) *Manager {
 
 // CheckIndexAlternative attempts to find a nydus alternative manifest
 // within an OCI index manifest for the specified manifest digest.
-// An error that wraps ErrNoNydusAlternative is final and cached; any other error is returned again,
-// without a registry request, for the next minute.
+// An error that wraps ErrNoNydusAlternative is final and cached. Any other error means the registry
+// could not answer, and every call queries it again.
 func (manager *Manager) CheckIndexAlternative(ctx context.Context, ref string, manifestDigest digest.Digest) (*ocispec.Descriptor, error) {
 	nydusDesc, err, _ := manager.sg.Do(manifestDigest.String(), func() (interface{}, error) {
+		var failure *transientFailure
 		if cached, ok := manager.cache.Get(manifestDigest); ok {
 			switch v := cached.(type) {
 			case ocispec.Descriptor:
 				return &v, nil
 			case transientFailure:
-				if manager.now().Before(v.until) {
-					return nil, v.err
-				}
-				manager.cache.Remove(manifestDigest)
+				failure = &v
 			default:
 				return nil, ErrNoNydusAlternative
 			}
@@ -72,7 +74,6 @@ func (manager *Manager) CheckIndexAlternative(ctx context.Context, ref string, m
 			return nil, errors.Wrap(err, "get key chain")
 		}
 
-		// No LRU cache found, try to detect nydus alternative in index manifest.
 		detector := newDetector(keyChain, manager.insecure)
 		metaLayer, err := detector.checkIndexAlternative(ctx, ref, manifestDigest)
 		if errors.Is(err, ErrNoNydusAlternative) {
@@ -80,10 +81,7 @@ func (manager *Manager) CheckIndexAlternative(ctx context.Context, ref string, m
 			return nil, errors.Wrap(err, "check index alternative")
 		}
 		if err != nil {
-			err = errors.Wrap(err, "check index alternative")
-			log.G(ctx).WithField("ref", ref).WithField("digest", manifestDigest.String()).WithError(err).Warn("index detection failed")
-			manager.cache.Add(manifestDigest, transientFailure{err: err, until: manager.now().Add(transientFailureTTL)})
-			return nil, err
+			return nil, manager.recordFailure(ctx, ref, manifestDigest, failure, errors.Wrap(err, "check index alternative"))
 		}
 
 		// Cache the result for future use
@@ -97,6 +95,28 @@ func (manager *Manager) CheckIndexAlternative(ctx context.Context, ref string, m
 	}
 
 	return nydusDesc.(*ocispec.Descriptor), nil
+}
+
+func (manager *Manager) recordFailure(ctx context.Context, ref string, manifestDigest digest.Digest, failure *transientFailure, err error) error {
+	logger := log.G(ctx).WithField("ref", ref).WithField("digest", manifestDigest.String()).WithError(err)
+	now := manager.now()
+	if failure == nil {
+		logger.Warnf("index detection failed, retrying for %s", retryWindow)
+		manager.cache.Add(manifestDigest, transientFailure{since: now})
+		return err
+	}
+	if now.Before(failure.since.Add(retryWindow)) {
+		logger.Debug("index detection failed")
+		return err
+	}
+	if failure.expiredWarned {
+		logger.Debug("index detection unavailable")
+	} else {
+		logger.Warnf("index detection still failing after %s", retryWindow)
+		failure.expiredWarned = true
+		manager.cache.Add(manifestDigest, *failure)
+	}
+	return fmt.Errorf("%w: %w", ErrDetectionUnavailable, err)
 }
 
 // TryFetchMetadata try to fetch and unpack nydus metadata file to specified path.
